@@ -212,7 +212,13 @@ class HA:
                                 timeout=ClientTimeout(total=60)) as r:
             if r.status >= 400:
                 raise fail(502, f"supervisor {path}: {r.status}")
-            raw = await r.content.read(5_000_000)
+            # The log is streamed: read(n) returns only the first chunk, so read to the end.
+            buf = bytearray()
+            async for chunk in r.content.iter_chunked(65536):
+                buf += chunk
+                if len(buf) > 5_000_000:
+                    del buf[:-5_000_000]
+            raw = bytes(buf)
         text = raw.decode("utf-8", "replace").splitlines()[-lines:]
         return redact("\n".join(text))
 
@@ -436,7 +442,7 @@ async def h_status(request):
 
     core, osinfo, supv, host, res, info = map(ok, (core, osinfo, supv, host, res, info))
     return jresp({
-        "agent": "0.1.3",
+        "agent": "0.1.4",
         "core": pick(core, "version", "version_latest", "update_available", "boot", "machine", "error"),
         "os": pick(osinfo, "version", "version_latest", "update_available", "board", "boot", "error"),
         "supervisor": pick(supv, "version", "version_latest", "update_available", "channel", "healthy",
