@@ -1,0 +1,21 @@
+configuration:
+  enrollment_code:
+    name: Enrollment code
+    description: The code your support provider gave you. Paste it once.
+  allow_updates:
+    name: Allow updates
+    description: OS, Core, Supervisor, add-on and device firmware updates (a backup is taken first).
+  allow_integration_setup:
+    name: Allow integration setup
+    description: Add and reload integrations and devices, install the add-ons listed below.
+  allow_logs:
+    name: Allow logs
+    description: System logs, with passwords, tokens and e-mail addresses masked.
+  allow_restart:
+    name: Allow restarts
+    description: Restart Home Assistant and reboot the box.
+  installable_addons:
+    name: Add-ons support may install
+  blocked_integrations:
+    name: Integrations support may never touch
+    description: Camera and alarm integrations by default.

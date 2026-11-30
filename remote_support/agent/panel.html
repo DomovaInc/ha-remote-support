@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Remote Support</title>
+<style>
+  :root { --bg:#f5f6f8; --card:#fff; --ink:#1f2328; --muted:#5f6670; --line:#e2e5ea; --accent:#0b72c4;
+          --ok:#1a7f37; --warn:#9a6700; --bad:#c62828; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#111418; --card:#1b1f24; --ink:#e6e8eb; --muted:#9aa3ad; --line:#2c323a; --accent:#4aa3ef;
+            --ok:#3fb950; --warn:#d29922; --bad:#f85149; } }
+  * { box-sizing:border-box }
+  body { margin:0; font:15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background:var(--bg); color:var(--ink) }
+  main { max-width:860px; margin:0 auto; padding:24px 16px 48px }
+  h1 { font-size:22px; margin:0 0 4px } h2 { font-size:17px; margin:0 0 12px }
+  .sub { color:var(--muted); margin:0 0 20px }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:18px 20px; margin-bottom:16px }
+  .row { display:flex; gap:12px; align-items:center; flex-wrap:wrap }
+  .pill { display:inline-flex; align-items:center; gap:6px; padding:2px 10px; border-radius:999px; font-size:13px; font-weight:600; border:1px solid currentColor }
+  .ok { color:var(--ok) } .warn { color:var(--warn) } .bad { color:var(--bad) } .muted { color:var(--muted) }
+  button { font:inherit; font-weight:600; border-radius:8px; padding:8px 16px; border:1px solid var(--line); background:var(--card); color:var(--ink); cursor:pointer }
+  button.primary { background:var(--accent); border-color:var(--accent); color:#fff }
+  button.danger { color:var(--bad) }
+  button:disabled { opacity:.5; cursor:default }
+  .agreement { border:1px solid var(--line); border-radius:8px; padding:4px 16px; max-height:420px; overflow:auto; margin-bottom:14px }
+  .agreement h2 { margin-top:12px }
+  label.check { display:flex; gap:8px; align-items:flex-start; margin:10px 0 14px }
+  dl { display:grid; grid-template-columns:max-content 1fr; gap:6px 16px; margin:0 }
+  dt { color:var(--muted) } dd { margin:0 }
+  table { width:100%; border-collapse:collapse; font-size:14px }
+  th, td { text-align:left; padding:7px 8px; border-bottom:1px solid var(--line); vertical-align:top }
+  th { color:var(--muted); font-weight:600 }
+  td.when { white-space:nowrap; color:var(--muted); font-variant-numeric:tabular-nums }
+  .note { color:var(--muted); font-size:13px; margin-top:10px }
+  .chips span { display:inline-block; border:1px solid var(--line); border-radius:6px; padding:0 6px; margin:2px; font-size:13px }
+</style>
+</head>
+<body>
+<main>
+  <h1>Remote Support</h1>
+  <p class="sub" id="provider">Lets your support provider maintain this box over a private link.</p>
+  <div id="app"><div class="card muted">Loading…</div></div>
+</main>
+<script>
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+function md(text) {
+  const out = []; let list = false;
+  for (const raw of text.split("\n")) {
+    let line = esc(raw).replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>");
+    if (line.startsWith("- ")) { if (!list) { out.push("<ul>"); list = true; } out.push(`<li>${line.slice(2)}</li>`); continue; }
+    if (list) { out.push("</ul>"); list = false; }
+    if (line.startsWith("## ")) out.push(`<h2>${line.slice(3)}</h2>`);
+    else if (line.trim()) out.push(`<p>${line}</p>`);
+  }
+  if (list) out.push("</ul>");
+  return out.join("");
+}
+async function api(path, body) {
+  const r = await fetch(path, body === undefined ? {} : {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(body)});
+  if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || r.status);
+  return r.json();
+}
+const PERMS = {updates:"Updates and backups", integration_setup:"Integration and device setup", logs:"Logs (masked)", restart:"Restart and reboot"};
+let state;
+
+function render() {
+  const s = state, a = s.agreement;
+  if (s.provider) $("#provider").textContent = `Lets ${s.provider} maintain this box over a private link.`;
+  let html = "";
+  if (!s.enrolled) {
+    html += `<div class="card"><h2>Not set up yet</h2>
+      <p>${s.enrollment_bad ? '<span class="bad">The enrollment code is not valid.</span> ' : ""}
+      Paste the <strong>enrollment code</strong> from your support provider in this add-on's
+      <em>Configuration</em> tab, save, and restart the add-on.</p></div>`;
+  }
+  if (!a.accepted) {
+    html += `<div class="card"><div class="agreement">${md(a.text)}</div>
+      <label class="check"><input type="checkbox" id="agree"> <span>I own this Home Assistant box and I agree to the terms above.</span></label>
+      <button class="primary" id="accept" disabled>Accept and turn on support</button></div>`;
+  } else {
+    const link = s.link || {};
+    const status = s.paused ? `<span class="pill warn">Paused</span>`
+      : s.active ? `<span class="pill ok">Active</span>`
+      : `<span class="pill muted">Connecting…</span>`;
+    html += `<div class="card"><div class="row" style="justify-content:space-between">
+        <h2 style="margin:0">Support ${status}</h2>
+        <div class="row">${s.paused
+          ? `<button class="primary" id="resume">Resume support</button>`
+          : `<button id="pause">Pause support</button>`}</div></div>
+      <dl style="margin-top:14px">
+        <dt>Agreement</dt><dd>Accepted by ${esc(a.accepted.by)} on ${esc(a.accepted.at.slice(0,10))}
+          · <a href="#" id="showterms">read terms</a></dd>
+        <dt>Private link</dt><dd>${link.connected ? `<span class="ok">Connected</span> as ${esc(link.name || link.ip)}` : `<span class="muted">Not connected</span>`}</dd>
+      </dl>
+      <div class="agreement" id="terms" hidden style="margin-top:12px">${md(a.text)}</div>
+      <p class="note">Pause cuts the link at once. To end support for good, use
+        <a href="#" id="withdraw">withdraw agreement</a> and uninstall the add-on.</p></div>`;
+  }
+  html += `<div class="card"><h2>What support may do</h2><dl>
+      ${Object.entries(PERMS).map(([k, l]) => `<dt>${l}</dt><dd>${s.permissions[k] ? '<span class="ok">Allowed</span>' : '<span class="muted">Off</span>'}</dd>`).join("")}
+      <dt>Add-ons it may install</dt><dd class="chips">${s.installable_addons.map((x) => `<span>${esc(x)}</span>`).join("") || "none"}</dd>
+      <dt>Never touched</dt><dd class="chips">${s.blocked_integrations.map((x) => `<span>${esc(x)}</span>`).join("")}</dd>
+    </dl><p class="note">Change these in the add-on's Configuration tab. Cameras, alarms, locks, notifications and
+      locations are never shared, whatever the settings.</p></div>`;
+  html += `<div class="card"><h2>Activity</h2>${s.audit.length ? `<table><thead><tr><th>When</th><th>Who</th><th>What</th><th>Result</th></tr></thead><tbody>
+      ${s.audit.map((e) => `<tr><td class="when">${esc(e.at.replace("T"," ").slice(0,16))}</td><td>${esc(e.who)}</td>
+        <td>${esc(e.action)}</td><td class="${e.result === "ok" || e.result === "done" ? "ok" : "bad"}">${esc(e.result)}</td></tr>`).join("")}
+      </tbody></table>` : `<p class="muted">Nothing yet.</p>`}</div>`;
+  $("#app").innerHTML = html;
+
+  const agree = $("#agree");
+  if (agree) agree.onchange = () => ($("#accept").disabled = !agree.checked);
+  const on = (id, fn) => { const el = $(id); if (el) el.onclick = async (ev) => { ev.preventDefault(); try { await fn(); } catch (e) { alert(e.message); } load(); }; };
+  on("#accept", () => api("api/accept", {version: a.version}));
+  on("#pause", () => api("api/pause", {paused: true}));
+  on("#resume", () => api("api/pause", {paused: false}));
+  on("#withdraw", () => confirm("Withdraw the agreement? Support stops until you accept it again.") ? api("api/withdraw", {}) : null);
+  const st = $("#showterms"); if (st) st.onclick = (ev) => { ev.preventDefault(); $("#terms").hidden = !$("#terms").hidden; };
+}
+async function load() {
+  try { state = await api("api/state"); render(); }
+  catch (e) { $("#app").innerHTML = `<div class="card bad">Could not load: ${esc(e.message)}</div>`; }
+}
+load();
+setInterval(() => { if (!document.hidden && !$("#agree")) load(); }, 15000);
+</script>
+</body>
+</html>

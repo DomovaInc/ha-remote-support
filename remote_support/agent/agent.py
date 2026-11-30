@@ -1,0 +1,821 @@
+#!/usr/bin/env python3
+"""Remote Support agent (Home Assistant add-on).
+
+Two listeners:
+  * panel   0.0.0.0:8099, reached only through HA ingress (owner, HA admins):
+            agreement, pause/resume, link status, audit log.
+  * support <netbird ip>:8765, reached only over NetBird: a fixed allowlist of
+            maintenance calls. Nothing here returns camera, alarm, notification,
+            location or sensor values; there is no generic proxy to HA.
+
+The supporter authenticates with the token inside the enrollment code. NetBird
+connects only after the owner accepted the agreement and while support is not paused.
+"""
+import asyncio
+import base64
+import hashlib
+import hmac
+import json
+import os
+import re
+import secrets
+import time
+from pathlib import Path
+
+from aiohttp import ClientError, ClientSession, ClientTimeout, web
+
+SUP = os.environ.get("RS_SUPERVISOR", "http://supervisor")
+TOKEN = os.environ.get("SUPERVISOR_TOKEN", "")
+DATA = Path(os.environ.get("RS_DATA", "/data"))
+HERE = Path(__file__).parent
+OPTIONS = json.loads((DATA / "options.json").read_text())
+STATE_FILE = DATA / "state.json"
+AUDIT_FILE = DATA / "audit.log"
+AGREEMENT_FILE = HERE / "agreement.md"
+AGREEMENT_VERSION = "1"
+IFACE = os.environ.get("RS_IFACE", "wt0")
+SUPPORT_PORT = 8765
+PANEL_PORT = 8099
+INGRESS_IPS = {"172.30.32.2", "127.0.0.1"}
+JSON = "application/json"
+
+# Entities in these domains are never named in any answer.
+HIDDEN_DOMAINS = {
+    "camera", "image", "alarm_control_panel", "alert", "device_tracker", "person",
+    "notify", "persistent_notification", "lock", "calendar", "todo", "tts", "stt",
+    "conversation", "assist_satellite", "event",
+}
+BLOCKED = {d.strip().lower() for d in OPTIONS.get("blocked_integrations", [])}
+INSTALLABLE = set(OPTIONS.get("installable_addons", []))
+SLUG_RE = re.compile(r"^[a-z0-9_]{2,64}$")
+UPDATE_ENTITY_RE = re.compile(r"^update\.[a-z0-9_]{1,200}$")
+ID_RE = re.compile(r"^[A-Za-z0-9_-]{4,64}$")
+
+
+# --------------------------------------------------------------- helpers
+def now():
+    return time.strftime("%Y-%m-%dT%H:%M:%S%z")
+
+
+def jresp(data, status=200):
+    return web.json_response(data, status=status)
+
+
+def fail(status, msg):
+    cls = {400: web.HTTPBadRequest, 401: web.HTTPUnauthorized, 403: web.HTTPForbidden,
+           404: web.HTTPNotFound, 502: web.HTTPBadGateway}[status]
+    return cls(text=json.dumps({"error": msg}), content_type=JSON)
+
+
+def pick(d, *keys):
+    return {k: d.get(k) for k in keys if k in d}
+
+
+def parse_enrollment(code):
+    """HARS1.<base64url json {m: management url, k: setup key, t: token, n: peer name}>"""
+    code = (code or "").strip()
+    if not code.startswith("HARS1."):
+        return None
+    try:
+        raw = code[6:]
+        d = json.loads(base64.urlsafe_b64decode(raw + "=" * (-len(raw) % 4)))
+        if all(d.get(k) for k in ("m", "k", "t")):
+            return d
+    except (ValueError, json.JSONDecodeError):
+        pass
+    return None
+
+
+ENROLL = parse_enrollment(OPTIONS.get("enrollment_code"))
+
+
+class State:
+    def __init__(self):
+        try:
+            self.d = json.loads(STATE_FILE.read_text())
+        except (OSError, json.JSONDecodeError):
+            self.d = {}
+
+    def save(self):
+        tmp = STATE_FILE.with_suffix(".tmp")
+        tmp.write_text(json.dumps(self.d, indent=1))
+        tmp.replace(STATE_FILE)
+
+    @property
+    def agreed(self):
+        return self.d.get("agreement", {}).get("version") == AGREEMENT_VERSION
+
+    @property
+    def paused(self):
+        return bool(self.d.get("paused"))
+
+    @property
+    def enabled(self):
+        return self.agreed and not self.paused and ENROLL is not None
+
+
+STATE = State()
+JOBS = {}
+TASKS = set()
+
+
+def bg(coro):
+    t = asyncio.create_task(coro)
+    TASKS.add(t)
+    t.add_done_callback(TASKS.discard)
+    return t
+
+
+def audit(who, action, result="ok", **extra):
+    rec = {"at": now(), "who": who, "action": action, "result": result, **extra}
+    with AUDIT_FILE.open("a") as f:
+        f.write(json.dumps(rec) + "\n")
+    # keep the file small
+    try:
+        if AUDIT_FILE.stat().st_size > 2_000_000:
+            lines = AUDIT_FILE.read_text().splitlines()[-5000:]
+            AUDIT_FILE.write_text("\n".join(lines) + "\n")
+    except OSError:
+        pass
+
+
+def read_audit(limit=300):
+    try:
+        lines = AUDIT_FILE.read_text().splitlines()[-limit:]
+    except OSError:
+        return []
+    out = []
+    for line in reversed(lines):
+        try:
+            out.append(json.loads(line))
+        except json.JSONDecodeError:
+            pass
+    return out
+
+
+REDACT = [
+    (re.compile(r"eyJ[\w-]{8,}\.[\w-]{8,}\.[\w-]{8,}"), "<jwt>"),
+    (re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+"), "<email>"),
+    (re.compile(r"(?i)\b(password|passwd|pwd|token|api[_-]?key|secret|psk|auth)(\"?'?\s*[:=]\s*)[^\s,;\"'}]+"),
+     r"\1\2<hidden>"),
+    (re.compile(r"\b[A-Za-z0-9_\-+/]{40,}={0,2}"), "<long-value>"),
+]
+
+
+def redact(text):
+    for rx, rep in REDACT:
+        text = rx.sub(rep, text)
+    return text
+
+
+# --------------------------------------------------------------- HA clients
+class HA:
+    http: ClientSession = None
+
+    @classmethod
+    async def sup(cls, method, path, body=None, timeout=120):
+        try:
+            async with cls.http.request(method, SUP + path, json=body, timeout=ClientTimeout(total=timeout),
+                                        headers={"Authorization": f"Bearer {TOKEN}"}) as r:
+                data = await r.json(content_type=None)
+        except (asyncio.TimeoutError, ClientError) as e:
+            raise fail(502, f"supervisor {path}: {e.__class__.__name__}")
+        if r.status >= 400 or (isinstance(data, dict) and data.get("result") == "error"):
+            msg = data.get("message") if isinstance(data, dict) else str(data)
+            raise fail(502, f"supervisor {path}: {msg or r.status}")
+        return data.get("data", data) if isinstance(data, dict) else data
+
+    @classmethod
+    async def sup_text(cls, path, lines):
+        headers = {"Authorization": f"Bearer {TOKEN}", "Accept": "text/plain",
+                   "Range": f"entries=:-{lines}:"}
+        async with cls.http.get(SUP + path, headers=headers, timeout=ClientTimeout(total=60)) as r:
+            if r.status >= 400:
+                raise fail(502, f"supervisor {path}: {r.status}")
+            raw = await r.content.read(5_000_000)
+        text = raw.decode("utf-8", "replace").splitlines()[-lines:]
+        return redact("\n".join(text))
+
+    @classmethod
+    async def core(cls, method, path, body=None, timeout=60):
+        try:
+            async with cls.http.request(method, SUP + "/core/api" + path, json=body,
+                                        timeout=ClientTimeout(total=timeout),
+                                        headers={"Authorization": f"Bearer {TOKEN}"}) as r:
+                data = await r.json(content_type=None) if r.content_type == JSON else await r.text()
+                if r.status >= 400:
+                    raise fail(502, f"core {path}: {r.status} {data}")
+                return data
+        except (asyncio.TimeoutError, ClientError) as e:
+            raise fail(502, f"core {path}: {e.__class__.__name__}")
+
+    @classmethod
+    async def ws(cls, msg_type, **kw):
+        async with cls.http.ws_connect(SUP.replace("http", "ws") + "/core/websocket",
+                                       timeout=30, max_msg_size=64 * 1024 * 1024) as ws:
+            await ws.receive_json(timeout=30)
+            await ws.send_json({"type": "auth", "access_token": TOKEN})
+            r = await ws.receive_json(timeout=30)
+            if r.get("type") != "auth_ok":
+                raise fail(502, "core websocket auth failed")
+            await ws.send_json({"id": 1, "type": msg_type, **kw})
+            while True:
+                r = await ws.receive_json(timeout=60)
+                if r.get("id") == 1:
+                    if not r.get("success"):
+                        raise fail(502, f"core {msg_type}: {r.get('error')}")
+                    return r.get("result")
+
+    @classmethod
+    async def notify(cls, message):
+        """Tell the owner in HA. Retries, because Core may be restarting after an update."""
+        body = {"title": "Remote support", "message": message,
+                "notification_id": f"remote_support_{int(time.time())}"}
+        for _ in range(20):
+            try:
+                await cls.core("POST", "/services/persistent_notification/create", body, timeout=15)
+                return
+            except Exception:
+                await asyncio.sleep(15)
+
+
+# --------------------------------------------------------------- NetBird link
+class Link:
+    ip = None
+    support_site = None
+    lock = asyncio.Lock()
+
+    @staticmethod
+    async def run(*args, env=None, timeout=90):
+        p = await asyncio.create_subprocess_exec(
+            *args, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
+            env={**os.environ, **(env or {})})
+        try:
+            out, _ = await asyncio.wait_for(p.communicate(), timeout)
+        except asyncio.TimeoutError:
+            p.kill()
+            return 124, "timeout"
+        return p.returncode, out.decode("utf-8", "replace")
+
+    @classmethod
+    async def status(cls):
+        rc, out = await cls.run("netbird", "status", "--json", timeout=15)
+        if rc != 0:
+            return {"connected": False, "detail": out.strip()[-300:]}
+        try:
+            s = json.loads(out)
+        except json.JSONDecodeError:
+            return {"connected": False, "detail": out.strip()[-300:]}
+        return {
+            "connected": bool(s.get("management", {}).get("connected")),
+            "ip": (s.get("netbirdIp") or "").split("/")[0],
+            "name": s.get("fqdn"),
+            "management": s.get("management", {}).get("url"),
+        }
+
+    @classmethod
+    async def iface_ip(cls):
+        rc, out = await cls.run("ip", "-4", "-o", "addr", "show", "dev", IFACE, timeout=5)
+        m = re.search(r"inet (\d+\.\d+\.\d+\.\d+)/", out) if rc == 0 else None
+        return m.group(1) if m else None
+
+    @classmethod
+    async def apply(cls, app):
+        """Bring the link up or down to match the owner's choice."""
+        async with cls.lock:
+            if STATE.enabled:
+                env = {"NB_SETUP_KEY": ENROLL["k"]}
+                args = ["netbird", "up", "--management-url", ENROLL["m"], "--disable-dns"]
+                if ENROLL.get("n"):
+                    args += ["--hostname", ENROLL["n"]]
+                rc, out = await cls.run(*args, env=env)
+                if rc != 0:
+                    print("netbird up failed:", out.strip()[-500:])
+                for _ in range(60):
+                    ip = await cls.iface_ip()
+                    if ip:
+                        break
+                    await asyncio.sleep(2)
+                else:
+                    print("no address on", IFACE)
+                    return
+                if cls.support_site and cls.ip == ip:
+                    return
+                await cls.stop_site()
+                runner = web.AppRunner(make_support_app(), access_log=None)
+                await runner.setup()
+                site = web.TCPSite(runner, ip, SUPPORT_PORT)
+                await site.start()
+                cls.support_site, cls.ip = runner, ip
+                print(f"support API on {ip}:{SUPPORT_PORT}")
+            else:
+                await cls.stop_site()
+                await cls.run("netbird", "down", timeout=30)
+
+    @classmethod
+    async def stop_site(cls):
+        if cls.support_site:
+            await cls.support_site.cleanup()
+            cls.support_site, cls.ip = None, None
+
+    @classmethod
+    async def watch(cls, app):
+        """Re-bind if the NetBird address changes or the interface comes back."""
+        while True:
+            await asyncio.sleep(60)
+            if STATE.enabled and (await cls.iface_ip()) != cls.ip:
+                await cls.apply(app)
+
+
+# --------------------------------------------------------------- support API
+def who(request):
+    return f"support@{request.remote}"
+
+
+def need(perm):
+    if not OPTIONS.get(f"allow_{perm}", False):
+        raise fail(403, f"the owner turned off '{perm}' in the add-on options")
+
+
+def check_integration(domain):
+    if (domain or "").lower() in BLOCKED:
+        raise fail(403, f"integration '{domain}' is blocked on this box")
+
+
+async def body_of(request):
+    if not request.body_exists:
+        return {}
+    try:
+        b = await request.json()
+    except json.JSONDecodeError:
+        raise fail(400, "body must be JSON")
+    if not isinstance(b, dict):
+        raise fail(400, "body must be a JSON object")
+    return b
+
+
+@web.middleware
+async def support_auth(request, handler):
+    if not STATE.enabled:
+        return jresp({"error": "support is paused or not agreed on this box"}, 403)
+    auth = request.headers.get("Authorization", "")
+    given = auth[7:].strip() if auth[:7].lower() == "bearer " else ""
+    if not hmac.compare_digest(hashlib.sha256(given.encode()).digest(),
+                               hashlib.sha256(ENROLL["t"].encode()).digest()):
+        audit(who(request), f"{request.method} {request.path}", "bad token")
+        await asyncio.sleep(1)
+        return jresp({"error": "bad token"}, 401)
+    try:
+        resp = await handler(request)
+        result = "ok"
+    except web.HTTPException as e:
+        resp, result = e, f"{e.status}"
+    except Exception as e:  # noqa: BLE001 - a broken call must not leak a stack trace
+        resp, result = fail(502, f"{e.__class__.__name__}: {e}"), "502"
+    audit(who(request), f"{request.method} {request.path}", result)
+    if isinstance(resp, web.HTTPException):
+        raise resp
+    return resp
+
+
+def start_job(request, action, coro, tell_owner=True):
+    jid = secrets.token_hex(5)
+    job = {"id": jid, "action": action, "state": "running", "started": now()}
+    JOBS[jid] = job
+    if len(JOBS) > 200:
+        for k in list(JOBS)[:50]:
+            JOBS.pop(k, None)
+    actor = who(request)
+
+    async def runner():
+        try:
+            job["result"] = await coro
+            job["state"] = "done"
+        except web.HTTPException as e:
+            job.update(state="failed", error=json.loads(e.text).get("error", e.text))
+        except Exception as e:  # noqa: BLE001 - reported to the supporter
+            job.update(state="failed", error=str(e))
+        job["finished"] = now()
+        audit(actor, action, job["state"], job=jid, error=job.get("error"))
+        if tell_owner:
+            await HA.notify(f"Support: {action} - {job['state']}" +
+                            (f" ({job['error']})" if job.get("error") else ""))
+
+    bg(runner())
+    return jresp(job, 202)
+
+
+async def h_status(request):
+    core, osinfo, supv, host, res, info = await asyncio.gather(
+        HA.sup("GET", "/core/info"), HA.sup("GET", "/os/info"), HA.sup("GET", "/supervisor/info"),
+        HA.sup("GET", "/host/info"), HA.sup("GET", "/resolution/info"), HA.sup("GET", "/info"),
+        return_exceptions=True)
+
+    def ok(x):
+        return x if isinstance(x, dict) else {"error": str(getattr(x, "text", x))}
+
+    core, osinfo, supv, host, res, info = map(ok, (core, osinfo, supv, host, res, info))
+    return jresp({
+        "agent": "0.1.0",
+        "core": pick(core, "version", "version_latest", "update_available", "boot", "machine", "error"),
+        "os": pick(osinfo, "version", "version_latest", "update_available", "board", "boot", "error"),
+        "supervisor": pick(supv, "version", "version_latest", "update_available", "channel", "healthy",
+                           "supported", "error"),
+        "host": pick(host, "hostname", "operating_system", "kernel", "disk_total", "disk_used", "disk_free",
+                     "error"),
+        "machine": info.get("machine"),
+        "resolution": pick(res, "unsupported", "unhealthy", "issues", "suggestions", "error"),
+        "permissions": {p: bool(OPTIONS.get(f"allow_{p}")) for p in
+                        ("updates", "integration_setup", "logs", "restart")},
+        "installable_addons": sorted(INSTALLABLE),
+        "blocked_integrations": sorted(BLOCKED),
+    })
+
+
+async def h_updates(request):
+    avail, addons, states = await asyncio.gather(
+        HA.sup("GET", "/available_updates"), HA.sup("GET", "/addons"), HA.core("GET", "/states"))
+    entities = []
+    for s in states:
+        eid = s.get("entity_id", "")
+        if not eid.startswith("update.") or s.get("state") == "unavailable":
+            continue
+        a = s.get("attributes", {})
+        entities.append({"entity_id": eid, "title": a.get("title") or a.get("friendly_name"),
+                         "installed": a.get("installed_version"), "latest": a.get("latest_version"),
+                         "update_available": s.get("state") == "on", "in_progress": a.get("in_progress"),
+                         "release_url": a.get("release_url")})
+    return jresp({
+        "available": avail.get("available_updates", avail),
+        "addons": [pick(a, "name", "slug", "version", "version_latest", "update_available", "state",
+                        "repository") for a in addons.get("addons", [])],
+        "entities": sorted(entities, key=lambda e: (not e["update_available"], e["entity_id"])),
+    })
+
+
+async def h_refresh(request):
+    need("updates")
+    await HA.sup("POST", "/refresh_updates", timeout=300)
+    return jresp({"ok": True})
+
+
+async def h_update(request):
+    need("updates")
+    target = request.match_info["target"]
+    b = await body_of(request)
+    backup = bool(b.get("backup", True))
+    if target == "core":
+        return start_job(request, "update Home Assistant Core",
+                         HA.sup("POST", "/core/update", {"backup": backup}, timeout=3600))
+    if target == "os":
+        return start_job(request, "update Home Assistant OS", HA.sup("POST", "/os/update", {}, timeout=3600))
+    if target == "supervisor":
+        return start_job(request, "update Supervisor", HA.sup("POST", "/supervisor/update", {}, timeout=1800))
+    raise fail(404, "unknown target")
+
+
+async def h_update_addon(request):
+    need("updates")
+    slug = request.match_info["slug"]
+    if not SLUG_RE.match(slug):
+        raise fail(400, "bad slug")
+    if slug.endswith("remote_support"):
+        raise fail(403, "this add-on is updated by its owner")
+    b = await body_of(request)
+    return start_job(request, f"update add-on {slug}",
+                     HA.sup("POST", f"/store/addons/{slug}/update", {"backup": bool(b.get("backup", True))},
+                            timeout=3600))
+
+
+async def h_update_entity(request):
+    need("updates")
+    eid = request.match_info["entity_id"]
+    if not UPDATE_ENTITY_RE.match(eid):
+        raise fail(400, "only update.* entities")
+    b = await body_of(request)
+    data = {"entity_id": eid}
+    if "backup" in b:
+        data["backup"] = bool(b["backup"])
+    return start_job(request, f"install {eid}",
+                     HA.core("POST", "/services/update/install", data, timeout=3600))
+
+
+async def h_backups(request):
+    d = await HA.sup("GET", "/backups")
+    return jresp([pick(x, "slug", "name", "date", "type", "size", "protected") for x in d.get("backups", [])])
+
+
+async def h_backup_new(request):
+    need("updates")
+    b = await body_of(request)
+    name = str(b.get("name") or f"remote-support {time.strftime('%Y-%m-%d %H:%M')}")[:80]
+    return start_job(request, "full backup", HA.sup("POST", "/backups/new/full", {"name": name}, timeout=3600))
+
+
+LOG_SOURCES = {"core": "/core/logs", "supervisor": "/supervisor/logs", "host": "/host/logs"}
+
+
+async def h_logs(request):
+    need("logs")
+    src = request.match_info["source"]
+    try:
+        lines = max(10, min(2000, int(request.query.get("lines", 300))))
+    except ValueError:
+        lines = 300
+    if src.startswith("addon:"):
+        slug = src[6:]
+        if not SLUG_RE.match(slug):
+            raise fail(400, "bad slug")
+        path = f"/addons/{slug}/logs"
+    elif src in LOG_SOURCES:
+        path = LOG_SOURCES[src]
+    else:
+        raise fail(404, "sources: core, supervisor, host, addon:<slug>")
+    return web.Response(text=await HA.sup_text(path, lines), content_type="text/plain")
+
+
+async def h_jobs(request):
+    jid = request.match_info.get("id")
+    if jid:
+        if jid not in JOBS:
+            raise fail(404, "no such job (the add-on may have restarted)")
+        return jresp(JOBS[jid])
+    return jresp(list(reversed(JOBS.values()))[:50])
+
+
+async def h_integrations(request):
+    entries, registry, states = await asyncio.gather(
+        HA.core("GET", "/config/config_entries/entry"), HA.ws("config/entity_registry/list"),
+        HA.core("GET", "/states"))
+    state_of = {s["entity_id"]: s.get("state") for s in states}
+    per = {}
+    for e in registry:
+        ce = e.get("config_entry_id")
+        if not ce:
+            continue
+        d = per.setdefault(ce, {"entities": 0, "disabled": 0, "unavailable": [], "hidden_unavailable": 0})
+        if e.get("disabled_by"):
+            d["disabled"] += 1
+            continue
+        d["entities"] += 1
+        eid = e["entity_id"]
+        if state_of.get(eid, "unavailable") == "unavailable":
+            if eid.split(".", 1)[0] in HIDDEN_DOMAINS:
+                d["hidden_unavailable"] += 1
+            else:
+                d["unavailable"].append(eid)
+    out = []
+    for c in entries:
+        blocked = c.get("domain", "").lower() in BLOCKED
+        h = per.get(c["entry_id"], {"entities": 0, "disabled": 0, "unavailable": [], "hidden_unavailable": 0})
+        if blocked:
+            h = {"entities": h["entities"], "unavailable_count": len(h["unavailable"]) + h["hidden_unavailable"]}
+        out.append({**pick(c, "entry_id", "domain", "title", "state", "reason", "disabled_by", "source"),
+                    "blocked": blocked, "health": h})
+    return jresp(sorted(out, key=lambda x: (x["state"] == "loaded", x["domain"])))
+
+
+async def h_integration_reload(request):
+    need("integration_setup")
+    entry_id = request.match_info["entry_id"]
+    if not ID_RE.match(entry_id):
+        raise fail(400, "bad entry id")
+    entries = await HA.core("GET", "/config/config_entries/entry")
+    entry = next((c for c in entries if c["entry_id"] == entry_id), None)
+    if not entry:
+        raise fail(404, "no such integration entry")
+    check_integration(entry["domain"])
+    await HA.core("POST", f"/config/config_entries/entry/{entry_id}/reload")
+    return jresp({"ok": True})
+
+
+def clean_flow(f):
+    keep = ("flow_id", "handler", "type", "step_id", "data_schema", "errors", "description_placeholders",
+            "reason", "title", "menu_options", "progress_action", "last_step")
+    out = pick(f, *keep)
+    if f.get("type") == "create_entry":
+        out["entry"] = pick(f.get("result") or {}, "entry_id", "domain", "title", "state")
+    return out
+
+
+async def h_flows(request):
+    progress = await HA.ws("config_entries/flow/progress")
+    out = []
+    for f in progress:
+        if f.get("handler", "").lower() in BLOCKED:
+            continue
+        ctx = f.get("context") or {}
+        out.append({"flow_id": f.get("flow_id"), "handler": f.get("handler"), "step_id": f.get("step_id"),
+                    "source": ctx.get("source"), "name": (ctx.get("title_placeholders") or {}).get("name")})
+    return jresp(out)
+
+
+async def h_flow_start(request):
+    need("integration_setup")
+    b = await body_of(request)
+    handler = str(b.get("handler", "")).strip().lower()
+    if not SLUG_RE.match(handler):
+        raise fail(400, "handler must be an integration domain")
+    check_integration(handler)
+    f = await HA.core("POST", "/config/config_entries/flow", {"handler": handler, "show_advanced_options": False})
+    audit(who(request), f"start setup of {handler}")
+    return jresp(clean_flow(f))
+
+
+async def flow_handler(flow_id):
+    if not ID_RE.match(flow_id):
+        raise fail(400, "bad flow id")
+    f = await HA.core("GET", f"/config/config_entries/flow/{flow_id}")
+    check_integration(f.get("handler"))
+    return f
+
+
+async def h_flow_get(request):
+    return jresp(clean_flow(await flow_handler(request.match_info["flow_id"])))
+
+
+async def h_flow_step(request):
+    need("integration_setup")
+    fid = request.match_info["flow_id"]
+    await flow_handler(fid)
+    b = await body_of(request)
+    f = await HA.core("POST", f"/config/config_entries/flow/{fid}", b, timeout=180)
+    if f.get("type") == "create_entry":
+        bg(HA.notify(f"Support added the integration {f.get('title') or f.get('handler')}."))
+    return jresp(clean_flow(f))
+
+
+async def h_flow_abort(request):
+    need("integration_setup")
+    fid = request.match_info["flow_id"]
+    await flow_handler(fid)
+    await HA.core("DELETE", f"/config/config_entries/flow/{fid}")
+    return jresp({"ok": True})
+
+
+async def h_addon_install(request):
+    need("integration_setup")
+    slug = request.match_info["slug"]
+    if slug not in INSTALLABLE:
+        raise fail(403, f"'{slug}' is not in this box's installable add-ons")
+
+    async def go():
+        await HA.sup("POST", f"/store/addons/{slug}/install", {}, timeout=3600)
+        await HA.sup("POST", f"/addons/{slug}/start", {}, timeout=600)
+        return {"installed": slug}
+
+    return start_job(request, f"install add-on {slug}", go())
+
+
+async def h_addon_restart(request):
+    need("integration_setup")
+    slug = request.match_info["slug"]
+    if slug not in INSTALLABLE:
+        raise fail(403, f"'{slug}' is not in this box's installable add-ons")
+    return start_job(request, f"restart add-on {slug}", HA.sup("POST", f"/addons/{slug}/restart", {}, timeout=600))
+
+
+async def h_core_check(request):
+    return jresp(await HA.sup("POST", "/core/check", {}, timeout=300) or {"ok": True})
+
+
+async def h_core_restart(request):
+    need("restart")
+    return start_job(request, "restart Home Assistant", HA.sup("POST", "/core/restart", {}, timeout=900))
+
+
+async def h_host_reboot(request):
+    need("restart")
+    return start_job(request, "reboot the box", HA.sup("POST", "/host/reboot", {}, timeout=600))
+
+
+async def h_resolution_apply(request):
+    need("updates")
+    uuid = request.match_info["uuid"]
+    if not re.match(r"^[0-9a-f]{32}$", uuid):
+        raise fail(400, "bad suggestion id")
+    return start_job(request, "apply repair suggestion",
+                     HA.sup("POST", f"/resolution/suggestion/{uuid}", {}, timeout=1800))
+
+
+def make_support_app():
+    app = web.Application(middlewares=[support_auth], client_max_size=256 * 1024)
+    r = app.router
+    r.add_get("/v1/status", h_status)
+    r.add_get("/v1/updates", h_updates)
+    r.add_post("/v1/updates/refresh", h_refresh)
+    r.add_post("/v1/update/addon/{slug}", h_update_addon)
+    r.add_post("/v1/update/entity/{entity_id}", h_update_entity)
+    r.add_post("/v1/update/{target}", h_update)
+    r.add_get("/v1/backups", h_backups)
+    r.add_post("/v1/backups", h_backup_new)
+    r.add_get("/v1/logs/{source}", h_logs)
+    r.add_get("/v1/jobs", h_jobs)
+    r.add_get("/v1/jobs/{id}", h_jobs)
+    r.add_get("/v1/integrations", h_integrations)
+    r.add_post("/v1/integrations/{entry_id}/reload", h_integration_reload)
+    r.add_get("/v1/flows", h_flows)
+    r.add_post("/v1/flows", h_flow_start)
+    r.add_get("/v1/flows/{flow_id}", h_flow_get)
+    r.add_post("/v1/flows/{flow_id}", h_flow_step)
+    r.add_delete("/v1/flows/{flow_id}", h_flow_abort)
+    r.add_post("/v1/addons/{slug}/install", h_addon_install)
+    r.add_post("/v1/addons/{slug}/restart", h_addon_restart)
+    r.add_post("/v1/core/check", h_core_check)
+    r.add_post("/v1/core/restart", h_core_restart)
+    r.add_post("/v1/host/reboot", h_host_reboot)
+    r.add_post("/v1/resolution/{uuid}", h_resolution_apply)
+    return app
+
+
+# --------------------------------------------------------------- owner panel (ingress)
+@web.middleware
+async def ingress_only(request, handler):
+    if request.remote not in INGRESS_IPS:
+        return web.Response(status=403, text="ingress only")
+    return await handler(request)
+
+
+def owner(request):
+    return request.headers.get("X-Remote-User-Display-Name") or request.headers.get("X-Remote-User-Name") or "owner"
+
+
+async def p_index(request):
+    return web.FileResponse(HERE / "panel.html")
+
+
+async def p_state(request):
+    return jresp({
+        "agreement": {"version": AGREEMENT_VERSION, "text": AGREEMENT_FILE.read_text(),
+                      "accepted": STATE.d.get("agreement") if STATE.agreed else None},
+        "enrolled": ENROLL is not None,
+        "enrollment_bad": bool(OPTIONS.get("enrollment_code")) and ENROLL is None,
+        "provider": (ENROLL or {}).get("p"),
+        "paused": STATE.paused,
+        "active": STATE.enabled and Link.support_site is not None,
+        "link": await Link.status(),
+        "permissions": {p: bool(OPTIONS.get(f"allow_{p}")) for p in
+                        ("updates", "integration_setup", "logs", "restart")},
+        "blocked_integrations": sorted(BLOCKED),
+        "installable_addons": sorted(INSTALLABLE),
+        "audit": read_audit(),
+    })
+
+
+async def p_accept(request):
+    b = await body_of(request)
+    if b.get("version") != AGREEMENT_VERSION:
+        raise fail(400, "agreement changed, reload the page")
+    STATE.d["agreement"] = {"version": AGREEMENT_VERSION, "by": owner(request), "at": now(),
+                            "user_id": request.headers.get("X-Remote-User-Id")}
+    STATE.d["paused"] = False
+    STATE.save()
+    audit(owner(request), "accepted the support agreement", version=AGREEMENT_VERSION)
+    bg(Link.apply(request.app))
+    return jresp({"ok": True})
+
+
+async def p_pause(request):
+    b = await body_of(request)
+    STATE.d["paused"] = bool(b.get("paused"))
+    STATE.save()
+    audit(owner(request), "paused support" if STATE.paused else "resumed support")
+    bg(Link.apply(request.app))
+    return jresp({"ok": True})
+
+
+async def p_withdraw(request):
+    STATE.d.pop("agreement", None)
+    STATE.save()
+    audit(owner(request), "withdrew the support agreement")
+    bg(Link.apply(request.app))
+    return jresp({"ok": True})
+
+
+async def on_startup(app):
+    HA.http = ClientSession()
+    bg(Link.apply(app))
+    bg(Link.watch(app))
+
+
+async def on_cleanup(app):
+    await Link.stop_site()
+    await HA.http.close()
+
+
+def main():
+    app = web.Application(middlewares=[ingress_only])
+    app.router.add_get("/", p_index)
+    app.router.add_get("/api/state", p_state)
+    app.router.add_post("/api/accept", p_accept)
+    app.router.add_post("/api/pause", p_pause)
+    app.router.add_post("/api/withdraw", p_withdraw)
+    app.on_startup.append(on_startup)
+    app.on_cleanup.append(on_cleanup)
+    if OPTIONS.get("enrollment_code") and ENROLL is None:
+        print("The enrollment code is not valid - paste it again from your support provider.")
+    web.run_app(app, host="0.0.0.0", port=PANEL_PORT, access_log=None, print=None)
+
+
+if __name__ == "__main__":
+    main()

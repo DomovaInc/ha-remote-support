@@ -1,0 +1,29 @@
+## Remote support agreement
+
+By accepting, you let your support provider look after this Home Assistant box
+remotely, as part of the support you purchased.
+
+**What support can do**
+
+- See the versions of Home Assistant OS, Core, Supervisor and add-ons, and which updates are waiting.
+- Install updates for the OS, Core, Supervisor, add-ons and device firmware. A backup is taken first.
+- Take a full backup. Backups stay on this box: support cannot download them.
+- Add, configure and reload integrations and devices (sensors, switches, hubs), and install the add-ons listed below.
+- See which devices are offline. Support sees entity names only, never their values.
+- Read system logs, with passwords, tokens and e-mail addresses masked.
+- Restart Home Assistant and reboot the box.
+
+**What support cannot do**
+
+- View cameras, snapshots or recordings.
+- See or change alarms, locks, alerts or your notifications.
+- See where people are (people, phones, device trackers).
+- See sensor readings or history, or open your Home Assistant dashboard.
+- Set up or change camera and alarm integrations.
+- Reach anything else on your home network. The link ends inside this add-on.
+
+**You stay in control**
+
+- Every action is listed on this page, and each change also shows up as a Home Assistant notification.
+- You can turn off parts of this access in the add-on's Configuration tab.
+- **Pause support** cuts the link at once. Stopping or removing the add-on does the same.
