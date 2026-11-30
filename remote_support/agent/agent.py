@@ -48,7 +48,7 @@ OPTIONS = json.loads((DATA / "options.json").read_text())
 STATE_FILE = DATA / "state.json"
 AUDIT_FILE = DATA / "audit.log"
 AGREEMENT_FILE = HERE / "agreement.md"
-AGREEMENT_VERSION = "2"  # 2: Marketplace (community) updates
+AGREEMENT_VERSION = "3"  # 2: Marketplace (community) updates, 3: removing add-ons
 IFACE = os.environ.get("RS_IFACE", "wt0")
 SUPPORT_PORT = 8765
 PANEL_PORT = 8099
@@ -445,7 +445,7 @@ async def h_status(request):
 
     core, osinfo, supv, host, res, info = map(ok, (core, osinfo, supv, host, res, info))
     return jresp({
-        "agent": "0.1.9",
+        "agent": "0.1.10",
         "core": pick(core, "version", "version_latest", "update_available", "boot", "machine", "error"),
         "os": pick(osinfo, "version", "version_latest", "update_available", "board", "boot", "error"),
         "supervisor": pick(supv, "version", "version_latest", "update_available", "channel", "healthy",
@@ -635,7 +635,7 @@ def _sup_job_matches(target, j):
     if target == "backup":
         return name.startswith("backup_manager_") and "backup" in name
     if target.startswith("addon:"):
-        return "addon" in name and "update" in name and ref == target[6:]
+        return "addon" in name and ref == target[6:]
     return False
 
 
@@ -818,6 +818,31 @@ async def h_addon_install(request):
     return start_job(request, f"install add-on {slug}", go())
 
 
+async def h_addon_uninstall(request):
+    """Remove an installed add-on (app). A backup of just that app is taken first and stays on the box."""
+    need("integration_setup")
+    slug = request.match_info["slug"]
+    if not SLUG_RE.match(slug):
+        raise fail(400, "bad slug")
+    if slug.endswith("remote_support"):
+        raise fail(403, "Remote Support does not remove itself; the owner uninstalls it")
+    installed = {a["slug"]: a for a in (await HA.sup("GET", "/addons")).get("addons", [])}
+    if slug not in installed:
+        raise fail(404, f"'{slug}' is not installed on this box")
+    name = installed[slug].get("name") or slug
+    b = await body_of(request)
+    remove_config = bool(b.get("remove_config", False))
+
+    async def go():
+        bk = await HA.sup("POST", "/backups/new/partial",
+                          {"name": f"Before removing {name} (remote support)", "addons": [slug],
+                           "homeassistant": False}, timeout=3600)
+        await HA.sup("POST", f"/addons/{slug}/uninstall", {"remove_config": remove_config}, timeout=1800)
+        return {"uninstalled": slug, "backup": (bk or {}).get("slug"), "settings_removed": remove_config}
+
+    return start_job(request, f"remove add-on {name}", go(), target=f"addon:{slug}")
+
+
 async def h_addon_restart(request):
     need("integration_setup")
     slug = request.match_info["slug"]
@@ -872,6 +897,7 @@ def make_support_app():
     r.add_delete("/v1/flows/{flow_id}", h_flow_abort)
     r.add_post("/v1/addons/{slug}/install", h_addon_install)
     r.add_post("/v1/addons/{slug}/restart", h_addon_restart)
+    r.add_post("/v1/addons/{slug}/uninstall", h_addon_uninstall)
     r.add_post("/v1/core/check", h_core_check)
     r.add_post("/v1/core/restart", h_core_restart)
     r.add_post("/v1/host/reboot", h_host_reboot)

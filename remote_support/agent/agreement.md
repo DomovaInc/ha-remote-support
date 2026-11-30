@@ -12,6 +12,7 @@ remotely, as part of the support you purchased.
   Marketplace's warning about them on support's behalf.
 - Take a full backup. Backups stay on this box: support cannot download them.
 - Add, configure and reload integrations and devices (sensors, switches, hubs), and install the add-ons listed below.
+- Remove add-ons (apps). A backup of the add-on is taken first and stays on this box.
 - See which devices are offline. Support sees entity names only, never their values.
 - Read system logs, with passwords, tokens and e-mail addresses masked.
 - Restart Home Assistant and reboot the box.
