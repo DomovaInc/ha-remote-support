@@ -231,7 +231,9 @@ class HA:
                                         headers={"Authorization": f"Bearer {TOKEN}"}) as r:
                 data = await r.json(content_type=None) if r.content_type == JSON else await r.text()
                 if r.status >= 400:
-                    raise fail(502, f"core {path}: {r.status} {data}")
+                    # Home Assistant puts the reason in "message"; pass that on as plain text.
+                    msg = data.get("message") if isinstance(data, dict) and data.get("message") else data
+                    raise fail(502, f"Home Assistant refused ({r.status}): {msg}")
                 return data
         except (asyncio.TimeoutError, ClientError) as e:
             raise fail(502, f"core {path}: {e.__class__.__name__}")
@@ -443,7 +445,7 @@ async def h_status(request):
 
     core, osinfo, supv, host, res, info = map(ok, (core, osinfo, supv, host, res, info))
     return jresp({
-        "agent": "0.1.5",
+        "agent": "0.1.6",
         "core": pick(core, "version", "version_latest", "update_available", "boot", "machine", "error"),
         "os": pick(osinfo, "version", "version_latest", "update_available", "board", "boot", "error"),
         "supervisor": pick(supv, "version", "version_latest", "update_available", "channel", "healthy",
