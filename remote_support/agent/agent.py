@@ -445,7 +445,7 @@ async def h_status(request):
 
     core, osinfo, supv, host, res, info = map(ok, (core, osinfo, supv, host, res, info))
     return jresp({
-        "agent": "0.1.7",
+        "agent": "0.1.8",
         "core": pick(core, "version", "version_latest", "update_available", "boot", "machine", "error"),
         "os": pick(osinfo, "version", "version_latest", "update_available", "board", "boot", "error"),
         "supervisor": pick(supv, "version", "version_latest", "update_available", "channel", "healthy",
