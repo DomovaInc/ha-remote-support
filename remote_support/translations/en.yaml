@@ -17,8 +17,8 @@ configuration:
   allow_marketplace:
     name: Allow Marketplace updates
     description: >-
-      Lets support install and update community items from the Marketplace (formerly HACS). Turning this on
-      accepts the Marketplace warning for support: community code is not reviewed by Home Assistant.
+      Lets support install and update community items from the Marketplace (formerly HACS), as the support
+      agreement says. Community code is not reviewed by Home Assistant. Turn off to keep support out of them.
   installable_addons:
     name: Add-ons support may install
   blocked_integrations:

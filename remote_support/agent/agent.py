@@ -48,7 +48,7 @@ OPTIONS = json.loads((DATA / "options.json").read_text())
 STATE_FILE = DATA / "state.json"
 AUDIT_FILE = DATA / "audit.log"
 AGREEMENT_FILE = HERE / "agreement.md"
-AGREEMENT_VERSION = "1"
+AGREEMENT_VERSION = "2"  # 2: Marketplace (community) updates
 IFACE = os.environ.get("RS_IFACE", "wt0")
 SUPPORT_PORT = 8765
 PANEL_PORT = 8099
@@ -445,7 +445,7 @@ async def h_status(request):
 
     core, osinfo, supv, host, res, info = map(ok, (core, osinfo, supv, host, res, info))
     return jresp({
-        "agent": "0.1.8",
+        "agent": "0.1.9",
         "core": pick(core, "version", "version_latest", "update_available", "boot", "machine", "error"),
         "os": pick(osinfo, "version", "version_latest", "update_available", "board", "boot", "error"),
         "supervisor": pick(supv, "version", "version_latest", "update_available", "channel", "healthy",
@@ -553,7 +553,7 @@ async def install_entity(eid, data, marketplace):
         info = await HA.ws("marketplace/info")
         if not (info or {}).get("warning_accepted"):
             await HA.ws("marketplace/warning/accept")
-            audit("owner option", "accepted the Marketplace warning for support", "ok")
+            audit("agreement", "accepted the Marketplace warning for support", "ok")
     return await HA.core("POST", "/services/update/install", data, timeout=3600)
 
 
@@ -568,7 +568,7 @@ async def h_update_entity(request):
         platform = None
     marketplace = platform in MARKETPLACE_PLATFORMS
     if marketplace and not OPTIONS.get("allow_marketplace", False):
-        raise fail(403, "this is a Marketplace (community) item; the owner has not turned on "
+        raise fail(403, "this is a Marketplace (community) item; the owner turned off "
                         "'Allow Marketplace updates' in the add-on options")
     b = await body_of(request)
     data = {"entity_id": eid}
@@ -898,7 +898,8 @@ async def p_index(request):
 async def p_state(request):
     return jresp({
         "agreement": {"version": AGREEMENT_VERSION, "text": AGREEMENT_FILE.read_text(),
-                      "accepted": STATE.d.get("agreement") if STATE.agreed else None},
+                      "accepted": STATE.d.get("agreement") if STATE.agreed else None,
+                      "updated": bool(STATE.d.get("agreement")) and not STATE.agreed},
         "enrolled": ENROLL is not None,
         "enrollment_bad": bool(OPTIONS.get("enrollment_code")) and ENROLL is None,
         "provider": (ENROLL or {}).get("p"),
@@ -945,6 +946,12 @@ async def p_withdraw(request):
 
 async def on_startup(app):
     HA.http = ClientSession()
+    # The agreement text changed since the owner accepted: support stays off until they accept again. Say so once.
+    if STATE.d.get("agreement") and not STATE.agreed and STATE.d.get("told_version") != AGREEMENT_VERSION:
+        STATE.d["told_version"] = AGREEMENT_VERSION
+        STATE.save()
+        bg(HA.notify("The remote support agreement was updated. Support is paused until you read and accept it: "
+                     "open Settings → Add-ons → Remote Support → Open Web UI."))
     bg(Link.apply(app))
     bg(Link.watch(app))
 

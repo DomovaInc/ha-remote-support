@@ -7,6 +7,9 @@ remotely, as part of the support you purchased.
 
 - See the versions of Home Assistant OS, Core, Supervisor and add-ons, and which updates are waiting.
 - Install updates for the OS, Core, Supervisor, add-ons and device firmware. A backup is taken first.
+- Install and update community items from the Home Assistant Marketplace (formerly HACS). These are made by
+  third parties and are not reviewed by Home Assistant. By accepting this agreement you also accept the
+  Marketplace's warning about them on support's behalf.
 - Take a full backup. Backups stay on this box: support cannot download them.
 - Add, configure and reload integrations and devices (sensors, switches, hubs), and install the add-ons listed below.
 - See which devices are offline. Support sees entity names only, never their values.
@@ -25,5 +28,5 @@ remotely, as part of the support you purchased.
 **You stay in control**
 
 - Every action is listed on this page, and each change also shows up as a Home Assistant notification.
-- You can turn off parts of this access in the add-on's Configuration tab.
+- You can turn off parts of this access in the add-on's Configuration tab, Marketplace updates included.
 - **Pause support** cuts the link at once. Stopping or removing the add-on does the same.

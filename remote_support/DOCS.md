@@ -30,7 +30,7 @@ and alarm integrations listed under *blocked integrations*.
 | `allow_integration_setup` | Add or reload integrations, install the listed add-ons |
 | `allow_logs` | Logs, with passwords, tokens and e-mail addresses masked |
 | `allow_restart` | Restart Home Assistant, reboot the box |
-| `allow_marketplace` | Install and update Marketplace (community, formerly HACS) items. Off by default. Turning it on accepts the Marketplace warning for support: community code is not reviewed by Home Assistant |
+| `allow_marketplace` | Install and update Marketplace (community, formerly HACS) items. On by default, as the agreement says (accepting the agreement also accepts the Marketplace warning for support). Community code is not reviewed by Home Assistant |
 | `installable_addons` | Add-ons support may install or restart |
 | `blocked_integrations` | Integrations support may never set up or reload |
 
