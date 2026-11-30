@@ -435,7 +435,7 @@ async def h_status(request):
 
     core, osinfo, supv, host, res, info = map(ok, (core, osinfo, supv, host, res, info))
     return jresp({
-        "agent": "0.1.1",
+        "agent": "0.1.2",
         "core": pick(core, "version", "version_latest", "update_available", "boot", "machine", "error"),
         "os": pick(osinfo, "version", "version_latest", "update_available", "board", "boot", "error"),
         "supervisor": pick(supv, "version", "version_latest", "update_available", "channel", "healthy",
@@ -451,24 +451,50 @@ async def h_status(request):
     })
 
 
+def update_kind(platform, device_class, eid):
+    """system / app updates come from Supervisor directly; entities only add firmware and other software."""
+    if platform == "hassio" or eid.startswith(("update.home_assistant_", "update.hassos_")):
+        return None  # OS, Core, Supervisor and add-ons: listed from Supervisor instead
+    if device_class == "firmware":
+        return "firmware"
+    return "other"
+
+
 async def h_updates(request):
-    avail, addons, states = await asyncio.gather(
-        HA.sup("GET", "/available_updates"), HA.sup("GET", "/addons"), HA.core("GET", "/states"))
+    avail, addons, states, core, osinfo, supv = await asyncio.gather(
+        HA.sup("GET", "/available_updates"), HA.sup("GET", "/addons"), HA.core("GET", "/states"),
+        HA.sup("GET", "/core/info"), HA.sup("GET", "/os/info"), HA.sup("GET", "/supervisor/info"))
+    try:
+        registry = {e["entity_id"]: e for e in await HA.ws("config/entity_registry/list")
+                    if e.get("entity_id", "").startswith("update.")}
+    except web.HTTPException:
+        registry = {}
     entities = []
     for s in states:
         eid = s.get("entity_id", "")
         if not eid.startswith("update.") or s.get("state") == "unavailable":
             continue
         a = s.get("attributes", {})
+        reg = registry.get(eid, {})
+        kind = update_kind(reg.get("platform"), a.get("device_class") or reg.get("device_class")
+                           or reg.get("original_device_class"), eid)
+        if not kind:
+            continue
         entities.append({"entity_id": eid, "title": a.get("title") or a.get("friendly_name"),
+                         "kind": kind, "platform": reg.get("platform"),
                          "installed": a.get("installed_version"), "latest": a.get("latest_version"),
                          "update_available": s.get("state") == "on", "in_progress": a.get("in_progress"),
                          "release_url": a.get("release_url")})
     return jresp({
         "available": avail.get("available_updates", avail),
+        "system": {
+            "core": pick(core, "version", "version_latest", "update_available"),
+            "os": pick(osinfo, "version", "version_latest", "update_available", "board"),
+            "supervisor": pick(supv, "version", "version_latest", "update_available", "channel"),
+        },
         "addons": [pick(a, "name", "slug", "version", "version_latest", "update_available", "state",
                         "repository") for a in addons.get("addons", [])],
-        "entities": sorted(entities, key=lambda e: (not e["update_available"], e["entity_id"])),
+        "entities": sorted(entities, key=lambda e: (not e["update_available"], e["title"] or e["entity_id"])),
     })
 
 
