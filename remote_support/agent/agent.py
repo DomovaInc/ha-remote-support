@@ -20,6 +20,7 @@ import os
 import re
 import secrets
 import time
+from datetime import datetime
 from pathlib import Path
 
 from aiohttp import ClientError, ClientSession, ClientTimeout, web
@@ -69,7 +70,7 @@ ID_RE = re.compile(r"^[A-Za-z0-9_-]{4,64}$")
 
 # --------------------------------------------------------------- helpers
 def now():
-    return time.strftime("%Y-%m-%dT%H:%M:%S%z")
+    return datetime.now().astimezone().isoformat(timespec="seconds")
 
 
 def jresp(data, status=200):
@@ -404,9 +405,9 @@ async def support_auth(request, handler):
     return resp
 
 
-def start_job(request, action, coro, tell_owner=True):
+def start_job(request, action, coro, tell_owner=True, target=None):
     jid = secrets.token_hex(5)
-    job = {"id": jid, "action": action, "state": "running", "started": now()}
+    job = {"id": jid, "action": action, "state": "running", "started": now(), "target": target}
     JOBS[jid] = job
     if len(JOBS) > 200:
         for k in list(JOBS)[:50]:
@@ -442,7 +443,7 @@ async def h_status(request):
 
     core, osinfo, supv, host, res, info = map(ok, (core, osinfo, supv, host, res, info))
     return jresp({
-        "agent": "0.1.4",
+        "agent": "0.1.5",
         "core": pick(core, "version", "version_latest", "update_available", "boot", "machine", "error"),
         "os": pick(osinfo, "version", "version_latest", "update_available", "board", "boot", "error"),
         "supervisor": pick(supv, "version", "version_latest", "update_available", "channel", "healthy",
@@ -518,11 +519,12 @@ async def h_update(request):
     backup = bool(b.get("backup", True))
     if target == "core":
         return start_job(request, "update Home Assistant Core",
-                         HA.sup("POST", "/core/update", {"backup": backup}, timeout=3600))
+                         HA.sup("POST", "/core/update", {"backup": backup}, timeout=3600), target="core")
     if target == "os":
-        return start_job(request, "update Home Assistant OS", HA.sup("POST", "/os/update", {}, timeout=3600))
+        return start_job(request, "update Home Assistant OS", HA.sup("POST", "/os/update", {}, timeout=3600), target="os")
     if target == "supervisor":
-        return start_job(request, "update Supervisor", HA.sup("POST", "/supervisor/update", {}, timeout=1800))
+        return start_job(request, "update Supervisor", HA.sup("POST", "/supervisor/update", {}, timeout=1800),
+                         target="supervisor")
     raise fail(404, "unknown target")
 
 
@@ -536,7 +538,7 @@ async def h_update_addon(request):
     b = await body_of(request)
     return start_job(request, f"update add-on {slug}",
                      HA.sup("POST", f"/store/addons/{slug}/update", {"backup": bool(b.get("backup", True))},
-                            timeout=3600))
+                            timeout=3600), target=f"addon:{slug}")
 
 
 async def h_update_entity(request):
@@ -549,7 +551,8 @@ async def h_update_entity(request):
     if "backup" in b:
         data["backup"] = bool(b["backup"])
     return start_job(request, f"install {eid}",
-                     HA.core("POST", "/services/update/install", data, timeout=3600))
+                     HA.core("POST", "/services/update/install", data, timeout=3600),
+                     target=f"entity:{eid}")
 
 
 async def h_backups(request):
@@ -561,7 +564,8 @@ async def h_backup_new(request):
     need("updates")
     b = await body_of(request)
     name = str(b.get("name") or f"remote-support {time.strftime('%Y-%m-%d %H:%M')}")[:80]
-    return start_job(request, "full backup", HA.sup("POST", "/backups/new/full", {"name": name}, timeout=3600))
+    return start_job(request, "full backup", HA.sup("POST", "/backups/new/full", {"name": name}, timeout=3600),
+                     target="backup")
 
 
 LOG_SOURCES = {"core": "/core/logs", "supervisor": "/supervisor/logs", "host": "/host/logs"}
@@ -586,13 +590,85 @@ async def h_logs(request):
     return web.Response(text=await HA.sup_text(path, lines), content_type="text/plain")
 
 
+# Live progress for running jobs: Supervisor's own job tree (stage, percent) for system, app and
+# backup work; the update entity's update_percentage for firmware and other entity updates.
+STEP_NAMES = {
+    "backup_manager_full_backup": "Taking a backup", "backup_manager_partial_backup": "Taking a backup",
+    "backup_manager_create_backup": "Taking a backup", "docker_interface_install": "Downloading",
+    "home_assistant_core_update": "Updating Core", "home_assistant_core_start": "Starting Core",
+    "home_assistant_core_restart": "Restarting Core", "home_assistant_core_stop": "Stopping Core",
+    "os_manager_update": "Updating the OS", "supervisor_update": "Updating Supervisor",
+}
+
+
+def _sup_job_matches(target, j):
+    name, ref = j.get("name") or "", j.get("reference")
+    if target == "core":
+        return name.startswith("home_assistant_core_update")
+    if target == "os":
+        return name.startswith("os_manager_update")
+    if target == "supervisor":
+        return name.startswith("supervisor_update")
+    if target == "backup":
+        return name.startswith("backup_manager_") and "backup" in name
+    if target.startswith("addon:"):
+        return "addon" in name and "update" in name and ref == target[6:]
+    return False
+
+
+def _step(j):
+    name = j.get("name") or ""
+    label = STEP_NAMES.get(name) or name.replace("_", " ").capitalize()
+    stage = j.get("stage")
+    return f"{label} ({str(stage).replace('_', ' ')})" if stage else label
+
+
+async def live_progress(jobs):
+    running = [j for j in jobs if j["state"] == "running" and j.get("target")]
+    if not running:
+        return
+    sup_jobs = None
+    for job in running:
+        t = job["target"]
+        try:
+            if t.startswith("entity:"):
+                st = await HA.core("GET", f"/states/{t[7:]}")
+                a = st.get("attributes", {}) if isinstance(st, dict) else {}
+                pct = a.get("update_percentage")
+                if isinstance(pct, (int, float)):
+                    job["progress"] = pct
+                job["step"] = "Installing" if a.get("in_progress") else "Starting"
+                continue
+            if sup_jobs is None:
+                sup_jobs = (await HA.sup("GET", "/jobs/info")).get("jobs") or []
+            top = next((j for j in sup_jobs if not j.get("done") and _sup_job_matches(t, j)), None)
+            if not top:
+                continue
+            chain, node = [top], top
+            while True:  # follow the running child down to what is happening now
+                kids = [c for c in node.get("child_jobs") or [] if not c.get("done")]
+                if not kids:
+                    break
+                node = kids[-1]
+                chain.append(node)
+            job["step"] = _step(chain[-1])
+            pct = next((x.get("progress") for x in reversed(chain) if x.get("progress")), None)
+            if isinstance(pct, (int, float)):
+                job["progress"] = round(pct, 1)
+        except Exception:  # noqa: BLE001 - progress is best effort; the job itself goes on
+            pass
+
+
 async def h_jobs(request):
     jid = request.match_info.get("id")
     if jid:
         if jid not in JOBS:
             raise fail(404, "no such job (the add-on may have restarted)")
+        await live_progress([JOBS[jid]])
         return jresp(JOBS[jid])
-    return jresp(list(reversed(JOBS.values()))[:50])
+    jobs = list(reversed(JOBS.values()))[:50]
+    await live_progress(jobs)
+    return jresp(jobs)
 
 
 async def h_integrations(request):
