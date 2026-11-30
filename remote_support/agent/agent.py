@@ -206,9 +206,10 @@ class HA:
 
     @classmethod
     async def sup_text(cls, path, lines):
-        headers = {"Authorization": f"Bearer {TOKEN}", "Accept": "text/plain",
-                   "Range": f"entries=:-{lines}:"}
-        async with cls.http.get(SUP + path, headers=headers, timeout=ClientTimeout(total=60)) as r:
+        # Supervisor reads ?lines=N (newest N journal lines); a Range header is for cursors.
+        headers = {"Authorization": f"Bearer {TOKEN}", "Accept": "text/plain"}
+        async with cls.http.get(SUP + path, headers=headers, params={"lines": str(lines)},
+                                timeout=ClientTimeout(total=60)) as r:
             if r.status >= 400:
                 raise fail(502, f"supervisor {path}: {r.status}")
             raw = await r.content.read(5_000_000)
@@ -435,7 +436,7 @@ async def h_status(request):
 
     core, osinfo, supv, host, res, info = map(ok, (core, osinfo, supv, host, res, info))
     return jresp({
-        "agent": "0.1.2",
+        "agent": "0.1.3",
         "core": pick(core, "version", "version_latest", "update_available", "boot", "machine", "error"),
         "os": pick(osinfo, "version", "version_latest", "update_available", "board", "boot", "error"),
         "supervisor": pick(supv, "version", "version_latest", "update_available", "channel", "healthy",
