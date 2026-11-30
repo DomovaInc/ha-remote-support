@@ -1,5 +1,5 @@
 name: Remote Support
-version: "0.1.6"
+version: "0.1.7"
 slug: remote_support
 url: https://github.com/theoneakta/ha-remote-support
 description: >-
@@ -30,6 +30,7 @@ options:
   allow_integration_setup: true
   allow_logs: true
   allow_restart: true
+  allow_marketplace: false
   installable_addons:
     - 5c53de3b_esphome
     - core_mosquitto
@@ -56,5 +57,6 @@ schema:
   allow_integration_setup: bool
   allow_logs: bool
   allow_restart: bool
+  allow_marketplace: bool
   installable_addons: [str]
   blocked_integrations: [str]

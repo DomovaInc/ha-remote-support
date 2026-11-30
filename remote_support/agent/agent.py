@@ -445,7 +445,7 @@ async def h_status(request):
 
     core, osinfo, supv, host, res, info = map(ok, (core, osinfo, supv, host, res, info))
     return jresp({
-        "agent": "0.1.6",
+        "agent": "0.1.7",
         "core": pick(core, "version", "version_latest", "update_available", "boot", "machine", "error"),
         "os": pick(osinfo, "version", "version_latest", "update_available", "board", "boot", "error"),
         "supervisor": pick(supv, "version", "version_latest", "update_available", "channel", "healthy",
@@ -455,7 +455,7 @@ async def h_status(request):
         "machine": info.get("machine"),
         "resolution": pick(res, "unsupported", "unhealthy", "issues", "suggestions", "error"),
         "permissions": {p: bool(OPTIONS.get(f"allow_{p}")) for p in
-                        ("updates", "integration_setup", "logs", "restart")},
+                        ("updates", "integration_setup", "logs", "restart", "marketplace")},
         "installable_addons": sorted(INSTALLABLE),
         "blocked_integrations": sorted(BLOCKED),
     })
@@ -543,17 +543,38 @@ async def h_update_addon(request):
                             timeout=3600), target=f"addon:{slug}")
 
 
+# Community items (Home Assistant's Marketplace, formerly HACS). The Marketplace wants its first-run
+# warning accepted by the user who installs; this add-on reaches Core as the Supervisor user.
+MARKETPLACE_PLATFORMS = {"marketplace", "hacs"}
+
+
+async def install_entity(eid, data, marketplace):
+    if marketplace:
+        info = await HA.ws("marketplace/info")
+        if not (info or {}).get("warning_accepted"):
+            await HA.ws("marketplace/warning/accept")
+            audit("owner option", "accepted the Marketplace warning for support", "ok")
+    return await HA.core("POST", "/services/update/install", data, timeout=3600)
+
+
 async def h_update_entity(request):
     need("updates")
     eid = request.match_info["entity_id"]
     if not UPDATE_ENTITY_RE.match(eid):
         raise fail(400, "only update.* entities")
+    try:
+        platform = ((await HA.ws("config/entity_registry/get", entity_id=eid)) or {}).get("platform")
+    except web.HTTPException:
+        platform = None
+    marketplace = platform in MARKETPLACE_PLATFORMS
+    if marketplace and not OPTIONS.get("allow_marketplace", False):
+        raise fail(403, "this is a Marketplace (community) item; the owner has not turned on "
+                        "'Allow Marketplace updates' in the add-on options")
     b = await body_of(request)
     data = {"entity_id": eid}
     if "backup" in b:
         data["backup"] = bool(b["backup"])
-    return start_job(request, f"install {eid}",
-                     HA.core("POST", "/services/update/install", data, timeout=3600),
+    return start_job(request, f"install {eid}", install_entity(eid, data, marketplace),
                      target=f"entity:{eid}")
 
 
@@ -885,7 +906,7 @@ async def p_state(request):
         "active": STATE.enabled and Link.support_site is not None,
         "link": await Link.status(),
         "permissions": {p: bool(OPTIONS.get(f"allow_{p}")) for p in
-                        ("updates", "integration_setup", "logs", "restart")},
+                        ("updates", "integration_setup", "logs", "restart", "marketplace")},
         "blocked_integrations": sorted(BLOCKED),
         "installable_addons": sorted(INSTALLABLE),
         "audit": read_audit(),
