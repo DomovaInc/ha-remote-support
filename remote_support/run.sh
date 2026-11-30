@@ -1,4 +1,5 @@
-#!/bin/bash
+#!/usr/bin/with-contenv bash
+# with-contenv: the base image's s6 init clears the environment (SUPERVISOR_TOKEN) otherwise.
 # NetBird daemon first (state kept in /data), then the agent. The agent decides
 # when to connect: only after the owner accepted the support agreement.
 set -euo pipefail

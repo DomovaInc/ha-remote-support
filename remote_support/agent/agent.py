@@ -25,7 +25,22 @@ from pathlib import Path
 from aiohttp import ClientError, ClientSession, ClientTimeout, web
 
 SUP = os.environ.get("RS_SUPERVISOR", "http://supervisor")
-TOKEN = os.environ.get("SUPERVISOR_TOKEN", "")
+def _token():
+    """SUPERVISOR_TOKEN from the environment, or from s6's saved container environment."""
+    tok = os.environ.get("SUPERVISOR_TOKEN", "")
+    if not tok:
+        for f in ("/run/s6/container_environment/SUPERVISOR_TOKEN", "/var/run/s6/container_environment/SUPERVISOR_TOKEN"):
+            try:
+                tok = Path(f).read_text().strip()
+                break
+            except OSError:
+                pass
+    if not tok:
+        print("WARNING: no SUPERVISOR_TOKEN - Home Assistant calls will fail")
+    return tok
+
+
+TOKEN = _token()
 DATA = Path(os.environ.get("RS_DATA", "/data"))
 HERE = Path(__file__).parent
 OPTIONS = json.loads((DATA / "options.json").read_text())
@@ -177,9 +192,13 @@ class HA:
         try:
             async with cls.http.request(method, SUP + path, json=body, timeout=ClientTimeout(total=timeout),
                                         headers={"Authorization": f"Bearer {TOKEN}"}) as r:
-                data = await r.json(content_type=None)
+                raw = await r.text()
         except (asyncio.TimeoutError, ClientError) as e:
             raise fail(502, f"supervisor {path}: {e.__class__.__name__}")
+        try:
+            data = json.loads(raw) if raw else {}
+        except json.JSONDecodeError:
+            raise fail(502, f"supervisor {path}: {r.status} {raw[:200]}")
         if r.status >= 400 or (isinstance(data, dict) and data.get("result") == "error"):
             msg = data.get("message") if isinstance(data, dict) else str(data)
             raise fail(502, f"supervisor {path}: {msg or r.status}")
@@ -416,7 +435,7 @@ async def h_status(request):
 
     core, osinfo, supv, host, res, info = map(ok, (core, osinfo, supv, host, res, info))
     return jresp({
-        "agent": "0.1.0",
+        "agent": "0.1.1",
         "core": pick(core, "version", "version_latest", "update_available", "boot", "machine", "error"),
         "os": pick(osinfo, "version", "version_latest", "update_available", "board", "boot", "error"),
         "supervisor": pick(supv, "version", "version_latest", "update_available", "channel", "healthy",
