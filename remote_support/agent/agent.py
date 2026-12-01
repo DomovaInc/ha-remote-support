@@ -49,7 +49,7 @@ OPTIONS = json.loads((DATA / "options.json").read_text())
 STATE_FILE = DATA / "state.json"
 AUDIT_FILE = DATA / "audit.log"
 AGREEMENT_FILE = HERE / "agreement.md"
-AGENT_VERSION = "0.1.16"
+AGENT_VERSION = "0.1.17"
 AGREEMENT_VERSION = "4"  # 2: Marketplace updates, 3: removing add-ons and integrations, 4: waiting mode
 IFACE = os.environ.get("RS_IFACE", "wt0")
 SUPPORT_PORT = 8765
@@ -264,16 +264,39 @@ class HA:
                     return r.get("result")
 
     @classmethod
-    async def notify(cls, message):
-        """Tell the owner in HA. Retries, because Core may be restarting after an update."""
-        body = {"title": "Remote support", "message": message,
-                "notification_id": f"remote_support_{int(time.time())}"}
+    async def notify(cls, message, notification_id=None, title="Remote support"):
+        """Tell the owner in HA. Retries, because Core may be restarting after an update.
+        A fixed notification_id replaces the earlier one with that id instead of adding another."""
+        body = {"title": title, "message": message,
+                "notification_id": notification_id or f"remote_support_{int(time.time())}"}
         for _ in range(20):
             try:
                 await cls.core("POST", "/services/persistent_notification/create", body, timeout=15)
                 return
             except Exception:
                 await asyncio.sleep(15)
+
+
+AGREEMENT_NOTE = "remote_support_agreement"  # one notification while the agreement waits, gone once accepted
+
+
+async def tell_agreement_waiting(reminder=False):
+    first = not STATE.d.get("agreement")
+    msg = ("Remote Support is installed. To let your support provider look after this box, open "
+           "**Remote Support** in the sidebar, read the support agreement and click Accept." if first else
+           "The remote support agreement was updated. Support is paused until you read and accept it: open "
+           "**Remote Support** in the sidebar (or Settings → Add-ons → Remote Support → Open Web UI).")
+    if reminder:
+        msg = "Your support provider is waiting for you. " + msg
+    await HA.notify(msg, AGREEMENT_NOTE, "Remote Support: agreement waiting")
+
+
+async def agreement_accepted():
+    try:
+        await HA.core("POST", "/services/persistent_notification/dismiss", {"notification_id": AGREEMENT_NOTE},
+                      timeout=15)
+    except web.HTTPException:
+        pass
 
 
 # --------------------------------------------------------------- NetBird link
@@ -861,9 +884,7 @@ async def h_remind(request):
     if time.time() - REMINDED["at"] < 600:
         raise fail(429, "the owner was reminded less than 10 minutes ago")
     REMINDED["at"] = time.time()
-    bg(HA.notify("Your support provider is waiting for you to accept the updated remote support agreement. "
-                 "Click **Remote Support** in the sidebar (or Settings → Add-ons → Remote Support → Open Web UI), "
-                 "read it and click Accept."))
+    bg(tell_agreement_waiting(reminder=True))
     return jresp({"ok": True})
 
 
@@ -1056,6 +1077,7 @@ async def p_index(request):
 
 async def p_state(request):
     return jresp({
+        "agent": AGENT_VERSION,
         "agreement": {"version": AGREEMENT_VERSION, "text": AGREEMENT_FILE.read_text(),
                       "accepted": STATE.d.get("agreement") if STATE.agreed else None,
                       "updated": bool(STATE.d.get("agreement")) and not STATE.agreed},
@@ -1084,6 +1106,7 @@ async def p_accept(request):
     audit(owner(request), "accepted the support agreement", version=AGREEMENT_VERSION)
     bg(Link.apply(request.app))
     bg(sidebar(False))
+    bg(agreement_accepted())
     return jresp({"ok": True})
 
 
@@ -1127,12 +1150,12 @@ async def on_startup(app):
     HA.http = ClientSession()
     if ENROLL is not None and not STATE.agreed and not STATE.paused:
         bg(sidebar(True))
-    # The agreement text changed since the owner accepted: support stays off until they accept again. Say so once.
-    if STATE.d.get("agreement") and not STATE.agreed and STATE.d.get("told_version") != AGREEMENT_VERSION:
+    # Agreement waiting (fresh install, or the text changed since the owner accepted): one notification that
+    # stays until they accept. Its fixed id replaces itself, so restarts do not pile them up.
+    if ENROLL is not None and not STATE.agreed and not STATE.paused:
         STATE.d["told_version"] = AGREEMENT_VERSION
         STATE.save()
-        bg(HA.notify("The remote support agreement was updated. Support is paused until you read and accept it: "
-                     "click **Remote Support** in the sidebar (or Settings → Add-ons → Remote Support → Open Web UI)."))
+        bg(tell_agreement_waiting())
     bg(Link.apply(app))
     bg(Link.watch(app))
 

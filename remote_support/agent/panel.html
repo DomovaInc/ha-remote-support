@@ -34,13 +34,14 @@
   td.when { white-space:nowrap; color:var(--muted); font-variant-numeric:tabular-nums }
   .note { color:var(--muted); font-size:13px; margin-top:10px }
   .top { display:flex; align-items:center; gap:12px; margin-bottom:4px }
+  h1 small { font-size:13px; font-weight:400 }
   .back { display:inline-flex; align-items:center; gap:6px; padding:6px 12px; font-weight:600 }
   .chips span { display:inline-block; border:1px solid var(--line); border-radius:6px; padding:0 6px; margin:2px; font-size:13px }
 </style>
 </head>
 <body>
 <main>
-  <div class="top"><button class="back" id="back" type="button" aria-label="Back">← Back</button><h1>Remote Support</h1></div>
+  <div class="top"><button class="back" id="back" type="button" aria-label="Back">← Back</button><h1>Remote Support <small class="muted" id="ver"></small></h1></div>
   <p class="sub" id="provider">Lets your support provider maintain this box over a private link.</p>
   <div id="app"><div class="card muted">Loading…</div></div>
 </main>
@@ -71,6 +72,7 @@ let state;
 
 function render() {
   const s = state, a = s.agreement;
+  if (s.agent) $("#ver").textContent = `v${s.agent}`;
   if (s.provider) $("#provider").textContent = `Lets ${s.provider} maintain this box over a private link.`;
   let html = "";
   if (!s.enrolled) {
