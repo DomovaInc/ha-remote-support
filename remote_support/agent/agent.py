@@ -49,7 +49,7 @@ OPTIONS = json.loads((DATA / "options.json").read_text())
 STATE_FILE = DATA / "state.json"
 AUDIT_FILE = DATA / "audit.log"
 AGREEMENT_FILE = HERE / "agreement.md"
-AGENT_VERSION = "0.1.15"
+AGENT_VERSION = "0.1.16"
 AGREEMENT_VERSION = "4"  # 2: Marketplace updates, 3: removing add-ons and integrations, 4: waiting mode
 IFACE = os.environ.get("RS_IFACE", "wt0")
 SUPPORT_PORT = 8765
@@ -862,7 +862,8 @@ async def h_remind(request):
         raise fail(429, "the owner was reminded less than 10 minutes ago")
     REMINDED["at"] = time.time()
     bg(HA.notify("Your support provider is waiting for you to accept the updated remote support agreement. "
-                 "Open Settings → Add-ons → Remote Support → Open Web UI, read it and click Accept."))
+                 "Click **Remote Support** in the sidebar (or Settings → Add-ons → Remote Support → Open Web UI), "
+                 "read it and click Accept."))
     return jresp({"ok": True})
 
 
@@ -1082,6 +1083,7 @@ async def p_accept(request):
     STATE.save()
     audit(owner(request), "accepted the support agreement", version=AGREEMENT_VERSION)
     bg(Link.apply(request.app))
+    bg(sidebar(False))
     return jresp({"ok": True})
 
 
@@ -1102,14 +1104,35 @@ async def p_withdraw(request):
     return jresp({"ok": True})
 
 
+async def sidebar(show):
+    """Put "Remote Support" in the Home Assistant sidebar while the agreement waits (after install, or
+    after an update that changed it), so the owner finds it. Removed after acceptance, but only if we
+    added it: an owner who pinned it keeps it."""
+    try:
+        info = await HA.sup("GET", "/addons/self/info")
+        on = bool(info.get("ingress_panel"))
+        if show and not on:
+            await HA.sup("POST", "/addons/self/options", {"ingress_panel": True})
+            STATE.d["sidebar_by_us"] = True
+            STATE.save()
+        elif not show and on and STATE.d.get("sidebar_by_us"):
+            await HA.sup("POST", "/addons/self/options", {"ingress_panel": False})
+            STATE.d.pop("sidebar_by_us", None)
+            STATE.save()
+    except web.HTTPException as e:
+        print("sidebar:", e.text)
+
+
 async def on_startup(app):
     HA.http = ClientSession()
+    if ENROLL is not None and not STATE.agreed and not STATE.paused:
+        bg(sidebar(True))
     # The agreement text changed since the owner accepted: support stays off until they accept again. Say so once.
     if STATE.d.get("agreement") and not STATE.agreed and STATE.d.get("told_version") != AGREEMENT_VERSION:
         STATE.d["told_version"] = AGREEMENT_VERSION
         STATE.save()
         bg(HA.notify("The remote support agreement was updated. Support is paused until you read and accept it: "
-                     "open Settings → Add-ons → Remote Support → Open Web UI."))
+                     "click **Remote Support** in the sidebar (or Settings → Add-ons → Remote Support → Open Web UI)."))
     bg(Link.apply(app))
     bg(Link.watch(app))
 
