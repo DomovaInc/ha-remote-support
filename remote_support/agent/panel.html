@@ -33,12 +33,14 @@
   th { color:var(--muted); font-weight:600 }
   td.when { white-space:nowrap; color:var(--muted); font-variant-numeric:tabular-nums }
   .note { color:var(--muted); font-size:13px; margin-top:10px }
+  .top { display:flex; align-items:center; gap:12px; margin-bottom:4px }
+  .back { display:inline-flex; align-items:center; gap:6px; padding:6px 12px; font-weight:600 }
   .chips span { display:inline-block; border:1px solid var(--line); border-radius:6px; padding:0 6px; margin:2px; font-size:13px }
 </style>
 </head>
 <body>
 <main>
-  <h1>Remote Support</h1>
+  <div class="top"><button class="back" id="back" type="button" aria-label="Back">← Back</button><h1>Remote Support</h1></div>
   <p class="sub" id="provider">Lets your support provider maintain this box over a private link.</p>
   <div id="app"><div class="card muted">Loading…</div></div>
 </main>
@@ -123,6 +125,13 @@ async function load() {
   try { state = await api("api/state"); render(); }
   catch (e) { $("#app").innerHTML = `<div class="card bad">Could not load: ${esc(e.message)}</div>`; }
 }
+// The panel runs inside Home Assistant (same origin, ingress): go back there, or to Settings if this was opened directly.
+$("#back").onclick = () => {
+  let top = window;
+  try { top = window.top; void top.location.href; } catch { top = window; }
+  if (top.history.length > 1) top.history.back();
+  else top.location.href = "/config";
+};
 load();
 setInterval(() => { if (!document.hidden && !$("#agree")) load(); }, 15000);
 </script>
