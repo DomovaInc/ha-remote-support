@@ -7,7 +7,7 @@ configuration:
     description: OS, Core, Supervisor, add-on and device firmware updates (a backup is taken first).
   allow_integration_setup:
     name: Allow integration setup
-    description: Add and reload integrations and devices, install the add-ons listed below, remove add-ons (backup first).
+    description: Add and reload integrations and devices, install the add-ons listed below, remove add-ons and unused integrations (backup first).
   allow_logs:
     name: Allow logs
     description: System logs, with passwords, tokens and e-mail addresses masked.

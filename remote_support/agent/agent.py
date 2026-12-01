@@ -445,7 +445,7 @@ async def h_status(request):
 
     core, osinfo, supv, host, res, info = map(ok, (core, osinfo, supv, host, res, info))
     return jresp({
-        "agent": "0.1.10",
+        "agent": "0.1.11",
         "core": pick(core, "version", "version_latest", "update_available", "boot", "machine", "error"),
         "os": pick(osinfo, "version", "version_latest", "update_available", "board", "boot", "error"),
         "supervisor": pick(supv, "version", "version_latest", "update_available", "channel", "healthy",
@@ -740,6 +740,41 @@ async def h_integration_reload(request):
     return jresp({"ok": True})
 
 
+async def h_integrations_remove(request):
+    """Remove integration entries that are no longer used. One backup of the Home Assistant
+    configuration first (database left out), then each entry. Blocked (camera, alarm) ones are refused."""
+    need("integration_setup")
+    b = await body_of(request)
+    ids = b.get("entry_ids")
+    if not isinstance(ids, list) or not 1 <= len(ids) <= 50 or not all(isinstance(i, str) and ID_RE.match(i) for i in ids):
+        raise fail(400, "entry_ids: 1 to 50 integration entry ids")
+    entries = {c["entry_id"]: c for c in await HA.core("GET", "/config/config_entries/entry")}
+    missing = [i for i in ids if i not in entries]
+    if missing:
+        raise fail(404, f"no such integration entry: {', '.join(missing)}")
+    for i in ids:
+        check_integration(entries[i]["domain"])
+    names = [f"{entries[i]['title']} ({entries[i]['domain']})" for i in ids]
+
+    async def go():
+        bk = await HA.sup("POST", "/backups/new/partial",
+                          {"name": "Before removing integrations (remote support)", "homeassistant": True,
+                           "homeassistant_exclude_database": True}, timeout=3600)
+        done, failed = [], []
+        for i, name in zip(ids, names):
+            try:
+                await HA.core("DELETE", f"/config/config_entries/entry/{i}")
+                done.append(name)
+            except web.HTTPException as e:
+                failed.append(f"{name}: {json.loads(e.text).get('error', e.text)}")
+        if failed and not done:
+            raise fail(502, "; ".join(failed))
+        return {"removed": done, "failed": failed, "backup": (bk or {}).get("slug")}
+
+    label = names[0] if len(names) == 1 else f"{len(names)} integrations"
+    return start_job(request, f"remove {label}", go(), target="integrations")
+
+
 def clean_flow(f):
     keep = ("flow_id", "handler", "type", "step_id", "data_schema", "errors", "description_placeholders",
             "reason", "title", "menu_options", "progress_action", "last_step")
@@ -890,6 +925,7 @@ def make_support_app():
     r.add_get("/v1/jobs/{id}", h_jobs)
     r.add_get("/v1/integrations", h_integrations)
     r.add_post("/v1/integrations/{entry_id}/reload", h_integration_reload)
+    r.add_post("/v1/integrations/remove", h_integrations_remove)
     r.add_get("/v1/flows", h_flows)
     r.add_post("/v1/flows", h_flow_start)
     r.add_get("/v1/flows/{flow_id}", h_flow_get)
