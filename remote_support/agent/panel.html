@@ -51,6 +51,8 @@ function md(text) {
   const out = []; let list = false;
   for (const raw of text.split("\n")) {
     let line = esc(raw).replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>");
+    // a wrapped bullet: indented continuation of the previous list item
+    if (list && /^\s{2,}\S/.test(raw)) { out[out.length - 1] = out[out.length - 1].replace(/<\/li>$/, " " + line.trim() + "</li>"); continue; }
     if (line.startsWith("- ")) { if (!list) { out.push("<ul>"); list = true; } out.push(`<li>${line.slice(2)}</li>`); continue; }
     if (list) { out.push("</ul>"); list = false; }
     if (line.startsWith("## ")) out.push(`<h2>${line.slice(3)}</h2>`);
@@ -78,7 +80,7 @@ function render() {
       <em>Configuration</em> tab, save, and restart the add-on.</p></div>`;
   }
   if (!a.accepted) {
-    html += `<div class="card">${a.updated ? `<p><strong class="warn">The agreement was updated.</strong> Support is paused until you read and accept the new version below.</p>` : ""}<div class="agreement">${md(a.text)}</div>
+    html += `<div class="card">${a.updated ? `<p><strong class="warn">The agreement was updated.</strong> Support is paused until you read and accept the new version below. Until then, your support provider can only see that this box is waiting for you, nothing else.</p>` : ""}<div class="agreement">${md(a.text)}</div>
       <label class="check"><input type="checkbox" id="agree"> <span>I own this Home Assistant box and I agree to the terms above.</span></label>
       <button class="primary" id="accept" disabled>Accept and turn on support</button></div>`;
   } else {

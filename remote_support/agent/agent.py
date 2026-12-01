@@ -49,7 +49,8 @@ OPTIONS = json.loads((DATA / "options.json").read_text())
 STATE_FILE = DATA / "state.json"
 AUDIT_FILE = DATA / "audit.log"
 AGREEMENT_FILE = HERE / "agreement.md"
-AGREEMENT_VERSION = "3"  # 2: Marketplace (community) updates, 3: removing add-ons
+AGENT_VERSION = "0.1.15"
+AGREEMENT_VERSION = "4"  # 2: Marketplace updates, 3: removing add-ons and integrations, 4: waiting mode
 IFACE = os.environ.get("RS_IFACE", "wt0")
 SUPPORT_PORT = 8765
 PANEL_PORT = 8099
@@ -80,7 +81,7 @@ def jresp(data, status=200):
 
 def fail(status, msg):
     cls = {400: web.HTTPBadRequest, 401: web.HTTPUnauthorized, 403: web.HTTPForbidden,
-           404: web.HTTPNotFound, 502: web.HTTPBadGateway}[status]
+           404: web.HTTPNotFound, 409: web.HTTPConflict, 429: web.HTTPTooManyRequests, 502: web.HTTPBadGateway}[status]
     return cls(text=json.dumps({"error": msg}), content_type=JSON)
 
 
@@ -129,6 +130,12 @@ class State:
     @property
     def enabled(self):
         return self.agreed and not self.paused and ENROLL is not None
+
+    @property
+    def waiting(self):
+        """The owner accepted an earlier agreement and a newer one waits. The link stays up, but support
+        only sees that it waits (and can remind the owner). Never for a box that never agreed, or paused."""
+        return bool(self.d.get("agreement")) and not self.agreed and not self.paused and ENROLL is not None
 
 
 STATE = State()
@@ -329,7 +336,7 @@ class Link:
     async def apply(cls, app):
         """Bring the link up or down to match the owner's choice."""
         async with cls.lock:
-            if STATE.enabled:
+            if STATE.enabled or STATE.waiting:
                 target = management_url()
                 now_url = (await cls.status()).get("management") or ""
                 if now_url and urlsplit(now_url).hostname != urlsplit(target).hostname:
@@ -375,7 +382,7 @@ class Link:
         """Re-bind if the NetBird address changes or the interface comes back."""
         while True:
             await asyncio.sleep(60)
-            if STATE.enabled and (await cls.iface_ip()) != cls.ip:
+            if (STATE.enabled or STATE.waiting) and (await cls.iface_ip()) != cls.ip:
                 await cls.apply(app)
 
 
@@ -406,9 +413,12 @@ async def body_of(request):
     return b
 
 
+WAITING_PATHS = {"/v1/hello", "/v1/hello/remind"}  # all support may do while the owner has not accepted
+
+
 @web.middleware
 async def support_auth(request, handler):
-    if not STATE.enabled:
+    if not (STATE.enabled or STATE.waiting):
         return jresp({"error": "support is paused or not agreed on this box"}, 403)
     auth = request.headers.get("Authorization", "")
     given = auth[7:].strip() if auth[:7].lower() == "bearer " else ""
@@ -417,6 +427,9 @@ async def support_auth(request, handler):
         audit(who(request), f"{request.method} {request.path}", "bad token")
         await asyncio.sleep(1)
         return jresp({"error": "bad token"}, 401)
+    if not STATE.enabled and request.path not in WAITING_PATHS:
+        return jresp({"error": "waiting for the owner to accept the updated agreement",
+                      "waiting_for_agreement": True}, 403)
     try:
         resp = await handler(request)
         result = "ok"
@@ -468,7 +481,7 @@ async def h_status(request):
 
     core, osinfo, supv, host, res, info = map(ok, (core, osinfo, supv, host, res, info))
     return jresp({
-        "agent": "0.1.14",
+        "agent": AGENT_VERSION,
         "core": pick(core, "version", "version_latest", "update_available", "boot", "machine", "error"),
         "os": pick(osinfo, "version", "version_latest", "update_available", "board", "boot", "error"),
         "supervisor": pick(supv, "version", "version_latest", "update_available", "channel", "healthy",
@@ -831,6 +844,28 @@ async def h_link_server(request):
     return jresp({"ok": True, "from": before, "to": url}, 202)
 
 
+async def h_hello(request):
+    """What support may always see: the agent version and whether the owner still has to accept."""
+    return jresp({"agent": AGENT_VERSION, "state": "active" if STATE.enabled else "waiting_for_agreement",
+                  "agreement": {"current": AGREEMENT_VERSION,
+                                "accepted": (STATE.d.get("agreement") or {}).get("version")}})
+
+
+REMINDED = {"at": 0.0}
+
+
+async def h_remind(request):
+    """Remind the owner in Home Assistant to accept the updated agreement (at most every 10 minutes)."""
+    if STATE.enabled:
+        return jresp({"ok": True, "already_accepted": True})
+    if time.time() - REMINDED["at"] < 600:
+        raise fail(429, "the owner was reminded less than 10 minutes ago")
+    REMINDED["at"] = time.time()
+    bg(HA.notify("Your support provider is waiting for you to accept the updated remote support agreement. "
+                 "Open Settings → Add-ons → Remote Support → Open Web UI, read it and click Accept."))
+    return jresp({"ok": True})
+
+
 def clean_flow(f):
     keep = ("flow_id", "handler", "type", "step_id", "data_schema", "errors", "description_placeholders",
             "reason", "title", "menu_options", "progress_action", "last_step")
@@ -968,6 +1003,8 @@ async def h_resolution_apply(request):
 def make_support_app():
     app = web.Application(middlewares=[support_auth], client_max_size=256 * 1024)
     r = app.router
+    r.add_get("/v1/hello", h_hello)
+    r.add_post("/v1/hello/remind", h_remind)
     r.add_get("/v1/status", h_status)
     r.add_get("/v1/updates", h_updates)
     r.add_post("/v1/updates/refresh", h_refresh)

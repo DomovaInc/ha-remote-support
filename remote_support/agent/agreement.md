@@ -32,3 +32,5 @@ remotely, as part of the support you purchased.
 - Every action is listed on this page, and each change also shows up as a Home Assistant notification.
 - You can turn off parts of this access in the add-on's Configuration tab, Marketplace updates included.
 - **Pause support** cuts the link at once. Stopping or removing the add-on does the same.
+- When this agreement changes, the link stays up until you have read the new version, but support can only
+  see that your box is waiting for you and send you a reminder. Nothing else works until you accept.
