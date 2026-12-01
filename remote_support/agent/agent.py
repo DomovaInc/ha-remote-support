@@ -49,7 +49,7 @@ OPTIONS = json.loads((DATA / "options.json").read_text())
 STATE_FILE = DATA / "state.json"
 AUDIT_FILE = DATA / "audit.log"
 AGREEMENT_FILE = HERE / "agreement.md"
-AGENT_VERSION = "0.1.19"
+AGENT_VERSION = "0.1.20"
 AGREEMENT_VERSION = "4"  # 2: Marketplace updates, 3: removing add-ons and integrations, 4: waiting mode
 IFACE = os.environ.get("RS_IFACE", "wt0")
 SUPPORT_PORT = 8765
@@ -1057,6 +1057,49 @@ async def h_resolution_check(request):
     return jresp(pick(res, "unsupported", "unhealthy", "issues", "suggestions"))
 
 
+async def h_issue_dismiss(request):
+    """Dismiss a Supervisor issue that no longer applies (such as a store that was already removed)."""
+    need("updates")
+    uuid = request.match_info["uuid"]
+    if not re.match(r"^[0-9a-f]{32}$", uuid):
+        raise fail(400, "bad issue id")
+    await HA.sup("DELETE", f"/resolution/issue/{uuid}")
+    return jresp({"ok": True})
+
+
+SELF_REPO = (os.environ.get("HOSTNAME") or "").split("-")[0]  # Supervisor names us <repo>-remote-support
+
+
+async def h_repositories(request):
+    repos = (await HA.sup("GET", "/store/repositories")) or []
+    if isinstance(repos, dict):
+        repos = repos.get("repositories", [])
+    installed = [a["slug"] for a in (await HA.sup("GET", "/addons")).get("addons", [])]
+    out = []
+    for r in repos:
+        slug = r.get("slug", "")
+        out.append({**pick(r, "slug", "name", "source", "maintainer"),
+                    "installed": [a for a in installed if a.startswith(slug + "_")] if slug else [],
+                    "ours": bool(slug) and slug == SELF_REPO})
+    return jresp(out)
+
+
+async def h_repository_remove(request):
+    """Remove an add-on repository (support Admin). Refused while add-ons from it are installed, and for
+    the repository Remote Support comes from."""
+    need("integration_setup")
+    slug = request.match_info["slug"]
+    if not re.match(r"^[a-z0-9_-]{1,40}$", slug):
+        raise fail(400, "bad repository id")
+    if slug == SELF_REPO:
+        raise fail(403, "this is the repository Remote Support comes from")
+    used = [a["slug"] for a in (await HA.sup("GET", "/addons")).get("addons", []) if a["slug"].startswith(slug + "_")]
+    if used:
+        raise fail(409, "remove these add-ons first: " + ", ".join(used))
+    await HA.sup("DELETE", f"/store/repositories/{slug}")
+    return jresp({"ok": True, "removed": slug})
+
+
 def make_support_app():
     app = web.Application(middlewares=[support_auth], client_max_size=256 * 1024)
     r = app.router
@@ -1089,6 +1132,9 @@ def make_support_app():
     r.add_post("/v1/core/restart", h_core_restart)
     r.add_post("/v1/host/reboot", h_host_reboot)
     r.add_post("/v1/resolution/check", h_resolution_check)  # before {uuid}
+    r.add_post("/v1/resolution/issue/{uuid}/dismiss", h_issue_dismiss)
+    r.add_get("/v1/store/repositories", h_repositories)
+    r.add_post("/v1/store/repositories/{slug}/remove", h_repository_remove)
     r.add_post("/v1/resolution/{uuid}", h_resolution_apply)
     return app
 
