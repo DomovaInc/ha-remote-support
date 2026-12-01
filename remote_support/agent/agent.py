@@ -468,7 +468,7 @@ async def h_status(request):
 
     core, osinfo, supv, host, res, info = map(ok, (core, osinfo, supv, host, res, info))
     return jresp({
-        "agent": "0.1.13",
+        "agent": "0.1.14",
         "core": pick(core, "version", "version_latest", "update_available", "boot", "machine", "error"),
         "os": pick(osinfo, "version", "version_latest", "update_available", "board", "boot", "error"),
         "supervisor": pick(supv, "version", "version_latest", "update_available", "channel", "healthy",
@@ -1011,7 +1011,9 @@ def owner(request):
 
 
 async def p_index(request):
-    return web.FileResponse(HERE / "panel.html")
+    # Never cached: after an add-on update the owner must see the new panel, not the browser's old copy.
+    return web.Response(text=(HERE / "panel.html").read_text(), content_type="text/html",
+                        headers={"Cache-Control": "no-store, max-age=0"})
 
 
 async def p_state(request):
