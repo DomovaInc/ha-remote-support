@@ -21,6 +21,7 @@ import re
 import secrets
 import time
 from datetime import datetime
+from urllib.parse import urlsplit
 from pathlib import Path
 
 from aiohttp import ClientError, ClientSession, ClientTimeout, web
@@ -269,6 +270,22 @@ class HA:
 
 
 # --------------------------------------------------------------- NetBird link
+# NetBird server names that moved. A box enrolled under an old name follows the move when it starts
+# this version, so the owner only clicks Update. (RS_MOVED_SERVERS adds entries, for tests.)
+MOVED_SERVERS = {"netbird.aktasolutions.com": "network.domova.ca"}
+MOVED_SERVERS.update(json.loads(os.environ.get("RS_MOVED_SERVERS") or "{}"))
+SERVER_RE = re.compile(r"^https://[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+(:\d{1,5})?/?$")
+
+
+def management_url():
+    """The NetBird server to use: a later move from support, else the enrollment code's, renamed if it moved."""
+    url = STATE.d.get("management_url") or ENROLL["m"]
+    host = urlsplit(url).hostname or ""
+    if host in MOVED_SERVERS:
+        url = url.replace(host, MOVED_SERVERS[host], 1)
+    return url
+
+
 class Link:
     ip = None
     support_site = None
@@ -313,8 +330,14 @@ class Link:
         """Bring the link up or down to match the owner's choice."""
         async with cls.lock:
             if STATE.enabled:
+                target = management_url()
+                now_url = (await cls.status()).get("management") or ""
+                if now_url and urlsplit(now_url).hostname != urlsplit(target).hostname:
+                    # the client keeps the server it enrolled with; take it down to switch
+                    await cls.run("netbird", "down", timeout=30)
+                    print(f"NetBird server: {urlsplit(now_url).hostname} -> {urlsplit(target).hostname}")
                 env = {"NB_SETUP_KEY": ENROLL["k"]}
-                args = ["netbird", "up", "--management-url", ENROLL["m"], "--disable-dns"]
+                args = ["netbird", "up", "--management-url", target, "--disable-dns"]
                 if ENROLL.get("n"):
                     args += ["--hostname", ENROLL["n"]]
                 rc, out = await cls.run(*args, env=env)
@@ -445,7 +468,7 @@ async def h_status(request):
 
     core, osinfo, supv, host, res, info = map(ok, (core, osinfo, supv, host, res, info))
     return jresp({
-        "agent": "0.1.11",
+        "agent": "0.1.12",
         "core": pick(core, "version", "version_latest", "update_available", "boot", "machine", "error"),
         "os": pick(osinfo, "version", "version_latest", "update_available", "board", "boot", "error"),
         "supervisor": pick(supv, "version", "version_latest", "update_available", "channel", "healthy",
@@ -458,6 +481,7 @@ async def h_status(request):
                         ("updates", "integration_setup", "logs", "restart", "marketplace")},
         "installable_addons": sorted(INSTALLABLE),
         "blocked_integrations": sorted(BLOCKED),
+        "management_url": management_url(),
     })
 
 
@@ -775,6 +799,38 @@ async def h_integrations_remove(request):
     return start_job(request, f"remove {label}", go(), target="integrations")
 
 
+async def h_link_server(request):
+    """Move this box to another name of the same NetBird server (support Admin). The reply goes out
+    first; then the link switches. If the box cannot reach the new name in 3 minutes, it goes back."""
+    b = await body_of(request)
+    url = str(b.get("management_url") or "").strip().lower()
+    if not SERVER_RE.match(url):
+        raise fail(400, "management_url: https://<name>[:port]")
+    before = management_url()
+    if urlsplit(before).hostname == urlsplit(url).hostname:
+        return jresp({"ok": True, "unchanged": True, "management_url": before})
+    who_ = who(request)
+
+    async def move():
+        await asyncio.sleep(2)
+        STATE.d["management_url"] = url
+        STATE.save()
+        await Link.apply(request.app)
+        for _ in range(36):
+            await asyncio.sleep(5)
+            if (await Link.status()).get("connected"):
+                audit(who_, f"moved the private link to {urlsplit(url).hostname}", "ok")
+                return
+        STATE.d["management_url"] = before
+        STATE.save()
+        audit(who_, f"moved the private link to {urlsplit(url).hostname}", "failed",
+              error="no connection in 3 minutes, went back")
+        await Link.apply(request.app)
+
+    bg(move())
+    return jresp({"ok": True, "from": before, "to": url}, 202)
+
+
 def clean_flow(f):
     keep = ("flow_id", "handler", "type", "step_id", "data_schema", "errors", "description_placeholders",
             "reason", "title", "menu_options", "progress_action", "last_step")
@@ -926,6 +982,7 @@ def make_support_app():
     r.add_get("/v1/integrations", h_integrations)
     r.add_post("/v1/integrations/{entry_id}/reload", h_integration_reload)
     r.add_post("/v1/integrations/remove", h_integrations_remove)
+    r.add_post("/v1/link/server", h_link_server)
     r.add_get("/v1/flows", h_flows)
     r.add_post("/v1/flows", h_flow_start)
     r.add_get("/v1/flows/{flow_id}", h_flow_get)
