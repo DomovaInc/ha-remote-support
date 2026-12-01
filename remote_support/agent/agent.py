@@ -49,7 +49,7 @@ OPTIONS = json.loads((DATA / "options.json").read_text())
 STATE_FILE = DATA / "state.json"
 AUDIT_FILE = DATA / "audit.log"
 AGREEMENT_FILE = HERE / "agreement.md"
-AGENT_VERSION = "0.1.18"
+AGENT_VERSION = "0.1.19"
 AGREEMENT_VERSION = "4"  # 2: Marketplace updates, 3: removing add-ons and integrations, 4: waiting mode
 IFACE = os.environ.get("RS_IFACE", "wt0")
 SUPPORT_PORT = 8765
@@ -493,6 +493,33 @@ def start_job(request, action, coro, tell_owner=True, target=None):
     return jresp(job, 202)
 
 
+def _cpu_times():
+    with open("/proc/stat") as f:
+        v = [int(x) for x in f.readline().split()[1:]]
+    idle = v[3] + (v[4] if len(v) > 4 else 0)
+    return sum(v), idle
+
+
+async def box_load():
+    """Whole-box CPU and memory. /proc/stat and /proc/meminfo are not per container, so the add-on
+    sees the host. CPU is measured over half a second."""
+    try:
+        t1, i1 = _cpu_times()
+        await asyncio.sleep(0.5)
+        t2, i2 = _cpu_times()
+        mem = {}
+        with open("/proc/meminfo") as f:
+            for line in f:
+                k, v = line.split(":", 1)
+                mem[k] = int(v.split()[0]) * 1024
+        total, avail = mem.get("MemTotal", 0), mem.get("MemAvailable", 0)
+        return {"cpu_percent": round(100 * (1 - (i2 - i1) / max(1, t2 - t1)), 1), "cores": os.cpu_count(),
+                "load": [round(x, 2) for x in os.getloadavg()],
+                "mem_total": total, "mem_used": total - avail}
+    except (OSError, ValueError) as e:
+        return {"error": str(e)}
+
+
 async def h_status(request):
     core, osinfo, supv, host, res, info = await asyncio.gather(
         HA.sup("GET", "/core/info"), HA.sup("GET", "/os/info"), HA.sup("GET", "/supervisor/info"),
@@ -518,6 +545,7 @@ async def h_status(request):
         "installable_addons": sorted(INSTALLABLE),
         "blocked_integrations": sorted(BLOCKED),
         "management_url": management_url(),
+        "load": await box_load(),
     })
 
 
@@ -1022,6 +1050,13 @@ async def h_resolution_apply(request):
                      HA.sup("POST", f"/resolution/suggestion/{uuid}", {}, timeout=1800))
 
 
+async def h_resolution_check(request):
+    """Run Supervisor's checks again (DNS, store, backups...) and return the fresh result."""
+    await HA.sup("POST", "/resolution/healthcheck", {}, timeout=300)
+    res = await HA.sup("GET", "/resolution/info")
+    return jresp(pick(res, "unsupported", "unhealthy", "issues", "suggestions"))
+
+
 def make_support_app():
     app = web.Application(middlewares=[support_auth], client_max_size=256 * 1024)
     r = app.router
@@ -1053,6 +1088,7 @@ def make_support_app():
     r.add_post("/v1/core/check", h_core_check)
     r.add_post("/v1/core/restart", h_core_restart)
     r.add_post("/v1/host/reboot", h_host_reboot)
+    r.add_post("/v1/resolution/check", h_resolution_check)  # before {uuid}
     r.add_post("/v1/resolution/{uuid}", h_resolution_apply)
     return app
 
