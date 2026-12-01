@@ -1,5 +1,5 @@
 name: Remote Support
-version: "0.1.17"
+version: "0.1.18"
 slug: remote_support
 url: https://github.com/DomovaInc/ha-remote-support
 description: >-
@@ -18,7 +18,7 @@ hassio_role: manager
 homeassistant_api: true
 ingress: true
 ingress_port: 8099
-panel_icon: mdi:lifebuoy
+panel_icon: mdi:alert-decagram  # the sidebar entry mostly shows while an agreement waits
 panel_title: Remote Support
 # NetBird runs inside this add-on's own network namespace (not host network),
 # so a supporter reaching it reaches only this add-on.
