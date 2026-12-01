@@ -1,7 +1,7 @@
 name: Remote Support
 version: "0.1.11"
 slug: remote_support
-url: https://github.com/theoneakta/ha-remote-support
+url: https://github.com/DomovaInc/ha-remote-support
 description: >-
   Lets your support provider update Home Assistant OS, Core, add-ons and device
   firmware and set up integrations over a private NetBird link. No access to

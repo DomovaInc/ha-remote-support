@@ -1,6 +1,6 @@
 # Domova add-ons for Home Assistant
 
-[![Add repository](https://my.home-assistant.io/badges/supervisor_add_addon_repository.svg)](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2Ftheoneakta%2Fha-remote-support)
+[![Add repository](https://my.home-assistant.io/badges/supervisor_add_addon_repository.svg)](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2FDomovaInc%2Fha-remote-support)
 
 ## Remote Support
 
@@ -15,6 +15,6 @@ accept the support agreement once in the add-on panel. You can pause support
 at any time, and every action is listed there.
 
 Install: Settings → Add-ons → Add-on store → ⋮ → Repositories → add
-`https://github.com/theoneakta/ha-remote-support`, then install **Remote
+`https://github.com/DomovaInc/ha-remote-support`, then install **Remote
 Support** and paste the enrollment code Domova gave you. Details are in the
 add-on's Documentation tab.
