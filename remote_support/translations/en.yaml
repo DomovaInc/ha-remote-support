@@ -19,6 +19,12 @@ configuration:
     description: >-
       Lets support install and update community items from the Marketplace (formerly HACS), as the support
       agreement says. Community code is not reviewed by Home Assistant. Turn off to keep support out of them.
+  phone_access:
+    name: Phone access
+    description: >-
+      Lets your own phones (NetBird app, with the phone code from your provider) open Home Assistant at the
+      https address your provider gives this box, without opening anything on your router. Support does not
+      get this access.
   installable_addons:
     name: Add-ons support may install
   blocked_integrations:

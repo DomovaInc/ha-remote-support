@@ -19,6 +19,8 @@ import json
 import os
 import re
 import secrets
+import ssl
+import tempfile
 import time
 from datetime import datetime
 from urllib.parse import urlsplit
@@ -49,10 +51,22 @@ OPTIONS = json.loads((DATA / "options.json").read_text())
 STATE_FILE = DATA / "state.json"
 AUDIT_FILE = DATA / "audit.log"
 AGREEMENT_FILE = HERE / "agreement.md"
-AGENT_VERSION = "0.1.20"
-AGREEMENT_VERSION = "4"  # 2: Marketplace updates, 3: removing add-ons and integrations, 4: waiting mode
+AGENT_VERSION = "0.1.21"
+AGREEMENT_VERSION = "5"  # 2: Marketplace updates, 3: removing add-ons and integrations, 4: waiting mode, 5: phone access
 IFACE = os.environ.get("RS_IFACE", "wt0")
 SUPPORT_PORT = 8765
+# Phone access: the owner's phones (NetBird app) reach Home Assistant through this add-on. A plain TCP
+# relay on the NetBird address only, so Home Assistant's own HTTPS and login stay end to end.
+PHONE = bool(OPTIONS.get("phone_access"))
+HA_HOST = os.environ.get("RS_HA_HOST", "homeassistant")
+HA_PORT = int(os.environ.get("RS_HA_PORT", "8123"))
+PHONE_PORT = int(os.environ.get("RS_PHONE_PORT", str(HA_PORT)))
+# With a certificate from the provider (name like akta.home.domova.ca), phones use https://<name> on 443:
+# this add-on ends TLS with that certificate and passes the bytes on to Home Assistant. The private key is
+# made here and never leaves the box; the provider only gets a certificate request.
+PHONE_TLS_PORT = int(os.environ.get("RS_PHONE_TLS_PORT", "443"))
+PHONE_DIR = DATA / "phone"
+FQDN_RE = re.compile(r"^(?=.{4,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$")
 PANEL_PORT = 8099
 INGRESS_IPS = {"172.30.32.2", "127.0.0.1"}
 JSON = "application/json"
@@ -319,6 +333,12 @@ def management_url():
 class Link:
     ip = None
     support_site = None
+    phone_server = None
+    phone_ip = None
+    tls_server = None
+    tls_ip = None
+    ha_ssl = False
+    link_ip = None
     lock = asyncio.Lock()
 
     @staticmethod
@@ -355,44 +375,95 @@ class Link:
         m = re.search(r"inet (\d+\.\d+\.\d+\.\d+)/", out) if rc == 0 else None
         return m.group(1) if m else None
 
+    @staticmethod
+    def wanted():
+        """The link is up for support (agreed, or a newer agreement waiting) or for the owner's phones."""
+        return STATE.enabled or STATE.waiting or (PHONE and ENROLL is not None)
+
     @classmethod
     async def apply(cls, app):
-        """Bring the link up or down to match the owner's choice."""
+        """Bring the link and its listeners up or down to match the owner's choices."""
         async with cls.lock:
-            if STATE.enabled or STATE.waiting:
-                target = management_url()
-                now_url = (await cls.status()).get("management") or ""
-                if now_url and urlsplit(now_url).hostname != urlsplit(target).hostname:
-                    # the client keeps the server it enrolled with; take it down to switch
-                    await cls.run("netbird", "down", timeout=30)
-                    print(f"NetBird server: {urlsplit(now_url).hostname} -> {urlsplit(target).hostname}")
-                env = {"NB_SETUP_KEY": ENROLL["k"]}
-                args = ["netbird", "up", "--management-url", target, "--disable-dns"]
-                if ENROLL.get("n"):
-                    args += ["--hostname", ENROLL["n"]]
-                rc, out = await cls.run(*args, env=env)
-                if rc != 0:
-                    print("netbird up failed:", out.strip()[-500:])
-                for _ in range(60):
-                    ip = await cls.iface_ip()
-                    if ip:
-                        break
-                    await asyncio.sleep(2)
-                else:
-                    print("no address on", IFACE)
-                    return
-                if cls.support_site and cls.ip == ip:
-                    return
+            if not cls.wanted():
                 await cls.stop_site()
-                runner = web.AppRunner(make_support_app(), access_log=None)
-                await runner.setup()
-                site = web.TCPSite(runner, ip, SUPPORT_PORT)
-                await site.start()
-                cls.support_site, cls.ip = runner, ip
-                print(f"support API on {ip}:{SUPPORT_PORT}")
+                await cls.stop_phone()
+                await cls.run("netbird", "down", timeout=30)
+                return
+            target = management_url()
+            now_url = (await cls.status()).get("management") or ""
+            if now_url and urlsplit(now_url).hostname != urlsplit(target).hostname:
+                # the client keeps the server it enrolled with; take it down to switch
+                await cls.run("netbird", "down", timeout=30)
+                print(f"NetBird server: {urlsplit(now_url).hostname} -> {urlsplit(target).hostname}")
+            env = {"NB_SETUP_KEY": ENROLL["k"]}
+            args = ["netbird", "up", "--management-url", target, "--disable-dns"]
+            if ENROLL.get("n"):
+                args += ["--hostname", ENROLL["n"]]
+            rc, out = await cls.run(*args, env=env)
+            if rc != 0:
+                print("netbird up failed:", out.strip()[-500:])
+            for _ in range(60):
+                ip = await cls.iface_ip()
+                if ip:
+                    break
+                await asyncio.sleep(2)
+            else:
+                print("no address on", IFACE)
+                return
+            # support: only while agreed (or waiting); a pause closes it even when phones keep the link
+            if STATE.enabled or STATE.waiting:
+                if not (cls.support_site and cls.ip == ip):
+                    await cls.stop_site()
+                    runner = web.AppRunner(make_support_app(), access_log=None)
+                    await runner.setup()
+                    site = web.TCPSite(runner, ip, SUPPORT_PORT)
+                    await site.start()
+                    cls.support_site, cls.ip = runner, ip
+                    print(f"support API on {ip}:{SUPPORT_PORT}")
             else:
                 await cls.stop_site()
-                await cls.run("netbird", "down", timeout=30)
+            if PHONE:
+                if not (cls.phone_server and cls.phone_ip == ip):
+                    await cls.stop_phone()
+                    try:
+                        cls.phone_server = await asyncio.start_server(relay_to_ha, ip, PHONE_PORT)
+                        cls.phone_ip = ip
+                        print(f"phone access on {ip}:{PHONE_PORT} -> {HA_HOST}:{HA_PORT}")
+                    except OSError as e:
+                        print("phone access could not start:", e)
+                await cls.start_tls(ip)
+            cls.link_ip = ip
+
+    @classmethod
+    async def start_tls(cls, ip, restart=False):
+        """https://<name> for phones, once the provider has delivered a certificate."""
+        cert, key = PHONE_DIR / "cert.pem", PHONE_DIR / "key.pem"
+        if not (PHONE and cert.exists() and key.exists()):
+            return
+        if cls.tls_server and cls.tls_ip == ip and not restart:
+            return
+        await cls.stop_tls()
+        try:
+            core = await HA.sup("GET", "/core/info")
+            cls.ha_ssl = bool(core.get("ssl"))
+        except web.HTTPException:
+            pass
+        try:
+            ctx = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH)
+            ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+            ctx.load_cert_chain(cert, key)
+            cls.tls_server = await asyncio.start_server(relay_to_ha_tls, ip, PHONE_TLS_PORT, ssl=ctx)
+            cls.tls_ip = ip
+            print(f"phone https on {ip}:{PHONE_TLS_PORT} ({phone_name()}) -> {HA_HOST}:{HA_PORT}"
+                  f"{' (TLS)' if cls.ha_ssl else ''}")
+        except (OSError, ssl.SSLError) as e:
+            print("phone https could not start:", e)
+
+    @classmethod
+    async def stop_tls(cls):
+        if cls.tls_server:
+            cls.tls_server.close()
+            cls.tls_server, cls.tls_ip = None, None
 
     @classmethod
     async def stop_site(cls):
@@ -401,12 +472,136 @@ class Link:
             cls.support_site, cls.ip = None, None
 
     @classmethod
+    async def stop_phone(cls):
+        if cls.phone_server:
+            cls.phone_server.close()
+            cls.phone_server, cls.phone_ip = None, None
+
+    @classmethod
     async def watch(cls, app):
         """Re-bind if the NetBird address changes or the interface comes back."""
         while True:
             await asyncio.sleep(60)
-            if (STATE.enabled or STATE.waiting) and (await cls.iface_ip()) != cls.ip:
+            if cls.wanted() and (await cls.iface_ip()) != cls.link_ip:
                 await cls.apply(app)
+
+
+async def relay_to_ha_tls(reader, writer):
+    await relay_to_ha(reader, writer, upstream_tls=Link.ha_ssl)
+
+
+def _upstream_ctx():
+    # Home Assistant's own certificate is for its public name, not the internal host; the hop stays
+    # inside the box (add-on network to Core), so it is encrypted but not name-checked.
+    ctx = ssl.create_default_context()
+    ctx.check_hostname = False
+    ctx.verify_mode = ssl.CERT_NONE
+    return ctx
+
+
+async def relay_to_ha(reader, writer, upstream_tls=False):
+    """One phone connection: bytes both ways to Home Assistant, nothing read or kept."""
+    try:
+        up_r, up_w = await asyncio.wait_for(asyncio.open_connection(
+            HA_HOST, HA_PORT, ssl=_upstream_ctx() if upstream_tls else None), 10)
+    except (OSError, asyncio.TimeoutError, ssl.SSLError):
+        writer.close()
+        return
+
+    async def pipe(src, dst):
+        try:
+            while data := await src.read(65536):
+                dst.write(data)
+                await dst.drain()
+        except (OSError, asyncio.IncompleteReadError):
+            pass
+        finally:
+            try:
+                dst.close()
+            except OSError:
+                pass
+
+    await asyncio.gather(pipe(reader, up_w), pipe(up_r, writer))
+
+
+# --------------------------------------------------------------- phone certificate
+def phone_name():
+    f = PHONE_DIR / "name"
+    return f.read_text().strip() if f.exists() else None
+
+
+def cert_info(path):
+    """Names and expiry of a PEM certificate (first one in the file)."""
+    d = ssl._ssl._test_decode_cert(str(path))
+    names = [v for k, v in d.get("subjectAltName", ()) if k == "DNS"]
+    return {"names": names, "expires": datetime.fromtimestamp(ssl.cert_time_to_seconds(d["notAfter"])).astimezone()
+            .isoformat(timespec="seconds")}
+
+
+def phone_status():
+    cert = PHONE_DIR / "cert.pem"
+    out = {"on": PHONE, "name": phone_name(), "https": Link.tls_server is not None, "expires": None}
+    if cert.exists():
+        try:
+            out["expires"] = cert_info(cert)["expires"]
+        except (ssl.SSLError, OSError, ValueError, KeyError):
+            pass
+    return out
+
+
+async def openssl(*args, data=None):
+    p = await asyncio.create_subprocess_exec("openssl", *args, stdin=asyncio.subprocess.PIPE,
+                                             stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+    out, err = await asyncio.wait_for(p.communicate(data), 60)
+    if p.returncode != 0:
+        raise fail(502, f"openssl {args[0]}: {err.decode('utf-8', 'replace').strip()[-200:]}")
+    return out
+
+
+async def h_phone_csr(request):
+    """A new private key (kept here) and a certificate request for the provider to sign."""
+    if not PHONE:
+        raise fail(409, "the owner turned Phone access off")
+    name = str((await body_of(request)).get("name", "")).strip().lower()
+    if not FQDN_RE.match(name):
+        raise fail(400, "name must be a host name like home.example.com")
+    PHONE_DIR.mkdir(mode=0o700, exist_ok=True)
+    key = PHONE_DIR / "key.next"
+    await openssl("genpkey", "-algorithm", "EC", "-pkeyopt", "ec_paramgen_curve:P-256", "-out", str(key))
+    os.chmod(key, 0o600)
+    (PHONE_DIR / "name.next").write_text(name)
+    csr = await openssl("req", "-new", "-key", str(key), "-subj", f"/CN={name}", "-addext", f"subjectAltName=DNS:{name}")
+    return jresp({"name": name, "csr": csr.decode()})
+
+
+async def h_phone_cert(request):
+    """The signed certificate (full chain) for the last request; it must match the key made for it."""
+    chain = str((await body_of(request)).get("cert", ""))
+    key, name_f = PHONE_DIR / "key.next", PHONE_DIR / "name.next"
+    if not (key.exists() and name_f.exists()):
+        raise fail(409, "no certificate request is waiting")
+    if not chain.startswith("-----BEGIN CERTIFICATE-----") or len(chain) > 50000:
+        raise fail(400, "cert must be a PEM certificate chain")
+    with tempfile.NamedTemporaryFile("w", dir=PHONE_DIR, suffix=".pem", delete=False) as f:
+        f.write(chain)
+        tmp = Path(f.name)
+    try:
+        cert_pub = await openssl("x509", "-noout", "-pubkey", "-in", str(tmp))
+        key_pub = await openssl("pkey", "-pubout", "-in", str(key))
+        if cert_pub.strip() != key_pub.strip():
+            raise fail(400, "the certificate does not match the key made for it")
+        info = cert_info(tmp)
+        name = name_f.read_text().strip()
+        if name not in info["names"]:
+            raise fail(400, f"the certificate is not for {name}")
+        os.replace(key, PHONE_DIR / "key.pem")
+        os.replace(tmp, PHONE_DIR / "cert.pem")
+        os.replace(name_f, PHONE_DIR / "name")
+    finally:
+        tmp.unlink(missing_ok=True)
+    if Link.link_ip:
+        await Link.start_tls(Link.link_ip, restart=True)
+    return jresp({**phone_status(), "names": info["names"]})
 
 
 # --------------------------------------------------------------- support API
@@ -546,6 +741,7 @@ async def h_status(request):
         "blocked_integrations": sorted(BLOCKED),
         "management_url": management_url(),
         "load": await box_load(),
+        "phone": phone_status(),
     })
 
 
@@ -1136,6 +1332,8 @@ def make_support_app():
     r.add_get("/v1/store/repositories", h_repositories)
     r.add_post("/v1/store/repositories/{slug}/remove", h_repository_remove)
     r.add_post("/v1/resolution/{uuid}", h_resolution_apply)
+    r.add_post("/v1/phone/csr", h_phone_csr)
+    r.add_post("/v1/phone/cert", h_phone_cert)
     return app
 
 
@@ -1168,6 +1366,8 @@ async def p_state(request):
         "provider": (ENROLL or {}).get("p"),
         "paused": STATE.paused,
         "active": STATE.enabled and Link.support_site is not None,
+        "phone_access": PHONE and Link.phone_server is not None,
+        "phone": phone_status(),
         "link": await Link.status(),
         "permissions": {p: bool(OPTIONS.get(f"allow_{p}")) for p in
                         ("updates", "integration_setup", "logs", "restart", "marketplace")},
@@ -1244,6 +1444,7 @@ async def on_startup(app):
 
 async def on_cleanup(app):
     await Link.stop_site()
+    await Link.stop_tls()
     await HA.http.close()
 
 

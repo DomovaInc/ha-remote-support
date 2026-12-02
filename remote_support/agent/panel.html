@@ -99,9 +99,12 @@ function render() {
         <dt>Agreement</dt><dd>Accepted by ${esc(a.accepted.by)} on ${esc(a.accepted.at.slice(0,10))}
           · <a href="#" id="showterms">read terms</a></dd>
         <dt>Private link</dt><dd>${link.connected ? `<span class="ok">Connected</span> as ${esc(link.name || link.ip)}` : `<span class="muted">Not connected</span>`}</dd>
+        <dt>Phone access</dt><dd>${!s.phone_access ? `<span class="muted">Off</span> (Configuration tab)`
+          : s.phone && s.phone.https && s.phone.name ? `<span class="ok">On</span> · your phones open <strong>https://${esc(s.phone.name)}</strong> (certificate until ${esc((s.phone.expires || "").slice(0,10))})`
+          : `<span class="ok">On</span> · waiting for your provider to set up the phone address`}</dd>
       </dl>
       <div class="agreement" id="terms" hidden style="margin-top:12px">${md(a.text)}</div>
-      <p class="note">Pause cuts the link at once. To end support for good, use
+      <p class="note">Pause cuts support off at once (with Phone access on, your phones stay connected). To end support for good, use
         <a href="#" id="withdraw">withdraw agreement</a> and uninstall the add-on.</p></div>`;
   }
   html += `<div class="card"><h2>What support may do</h2><dl>

@@ -1,5 +1,5 @@
 name: Remote Support
-version: "0.1.20"
+version: "0.1.21"
 slug: remote_support
 url: https://github.com/DomovaInc/ha-remote-support
 description: >-
@@ -31,6 +31,7 @@ options:
   allow_logs: true
   allow_restart: true
   allow_marketplace: true
+  phone_access: true
   installable_addons:
     - 5c53de3b_esphome
     - core_mosquitto
@@ -58,5 +59,6 @@ schema:
   allow_logs: bool
   allow_restart: bool
   allow_marketplace: bool
+  phone_access: bool
   installable_addons: [str]
   blocked_integrations: [str]

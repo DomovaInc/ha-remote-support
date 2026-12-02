@@ -31,6 +31,11 @@ remotely, as part of the support you purchased.
 
 - Every action is listed on this page, and each change also shows up as a Home Assistant notification.
 - You can turn off parts of this access in the add-on's Configuration tab, Marketplace updates included.
-- **Pause support** cuts the link at once. Stopping or removing the add-on does the same.
+- **Phone access:** your provider gives this box a private address (like `name.home.domova.ca`) and a
+  certificate for it, so your own phones (NetBird app, with the phone code you were given) open Home
+  Assistant securely from anywhere. Only your phones can reach it, and Home Assistant's own login applies.
+  The certificate's private key is made on this box and never leaves it. Turn it off in the Configuration tab.
+- **Pause support** cuts support off at once. With Phone access on, the link stays up for your own phones
+  only. Stopping or removing the add-on cuts everything.
 - When this agreement changes, the link stays up until you have read the new version, but support can only
   see that your box is waiting for you and send you a reminder. Nothing else works until you accept.
