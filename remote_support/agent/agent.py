@@ -51,7 +51,7 @@ OPTIONS = json.loads((DATA / "options.json").read_text())
 STATE_FILE = DATA / "state.json"
 AUDIT_FILE = DATA / "audit.log"
 AGREEMENT_FILE = HERE / "agreement.md"
-AGENT_VERSION = "0.1.21"
+AGENT_VERSION = "0.1.22"
 AGREEMENT_VERSION = "5"  # 2: Marketplace updates, 3: removing add-ons and integrations, 4: waiting mode, 5: phone access
 IFACE = os.environ.get("RS_IFACE", "wt0")
 SUPPORT_PORT = 8765
@@ -443,11 +443,7 @@ class Link:
         if cls.tls_server and cls.tls_ip == ip and not restart:
             return
         await cls.stop_tls()
-        try:
-            core = await HA.sup("GET", "/core/info")
-            cls.ha_ssl = bool(core.get("ssl"))
-        except web.HTTPException:
-            pass
+        await cls.refresh_ha_ssl()
         try:
             ctx = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH)
             ctx.minimum_version = ssl.TLSVersion.TLSv1_2
@@ -458,6 +454,18 @@ class Link:
                   f"{' (TLS)' if cls.ha_ssl else ''}")
         except (OSError, ssl.SSLError) as e:
             print("phone https could not start:", e)
+
+    @classmethod
+    async def refresh_ha_ssl(cls):
+        """Whether Home Assistant itself speaks HTTPS; the owner may turn it on or off at any time."""
+        try:
+            core = await HA.sup("GET", "/core/info", timeout=15)
+        except web.HTTPException:
+            return False
+        was, cls.ha_ssl = cls.ha_ssl, bool(core.get("ssl"))
+        if was != cls.ha_ssl:
+            print(f"Home Assistant HTTPS is now {'on' if cls.ha_ssl else 'off'}")
+        return was != cls.ha_ssl
 
     @classmethod
     async def stop_tls(cls):
@@ -484,10 +492,18 @@ class Link:
             await asyncio.sleep(60)
             if cls.wanted() and (await cls.iface_ip()) != cls.link_ip:
                 await cls.apply(app)
+            if cls.tls_server:
+                await cls.refresh_ha_ssl()
 
 
 async def relay_to_ha_tls(reader, writer):
-    await relay_to_ha(reader, writer, upstream_tls=Link.ha_ssl)
+    up = await connect_ha(Link.ha_ssl)
+    if up is None and await Link.refresh_ha_ssl():
+        up = await connect_ha(Link.ha_ssl)  # Home Assistant's HTTPS was just turned on or off
+    if up is None:
+        writer.close()
+        return
+    await pipe_both(reader, writer, *up)
 
 
 def _upstream_ctx():
@@ -499,15 +515,24 @@ def _upstream_ctx():
     return ctx
 
 
-async def relay_to_ha(reader, writer, upstream_tls=False):
-    """One phone connection: bytes both ways to Home Assistant, nothing read or kept."""
+async def connect_ha(upstream_tls):
     try:
-        up_r, up_w = await asyncio.wait_for(asyncio.open_connection(
+        return await asyncio.wait_for(asyncio.open_connection(
             HA_HOST, HA_PORT, ssl=_upstream_ctx() if upstream_tls else None), 10)
     except (OSError, asyncio.TimeoutError, ssl.SSLError):
+        return None
+
+
+async def relay_to_ha(reader, writer, upstream_tls=False):
+    """One phone connection: bytes both ways to Home Assistant, nothing read or kept."""
+    up = await connect_ha(upstream_tls)
+    if up is None:
         writer.close()
         return
+    await pipe_both(reader, writer, *up)
 
+
+async def pipe_both(reader, writer, up_r, up_w):
     async def pipe(src, dst):
         try:
             while data := await src.read(65536):
