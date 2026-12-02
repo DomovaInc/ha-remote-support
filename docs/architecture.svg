@@ -1,0 +1,140 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1100 720" width="1100" height="720" role="img" aria-labelledby="t d">
+  <title id="t">How Domova Remote Support fits together</title>
+  <desc id="d">Your phones reach Home Assistant over an encrypted NetBird link on TCP 443, to your box only. Domova support reaches only the add-on's support API on TCP 8765, after you accept and never while paused. The NetBird server only introduces devices. The portal signs your box's certificate request with Let's Encrypt.</desc>
+  <style>
+text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif; fill: #1f2328; }
+.bg { fill: #ffffff; }
+.zone { fill: #f6f8fa; stroke: #d0d7de; stroke-width: 1.5; }
+.inner { fill: #ffffff; stroke: #d0d7de; stroke-width: 1.5; }
+.addon { fill: #f6f8fa; stroke: #d0d7de; stroke-width: 1.5; stroke-dasharray: 6 4; }
+.card { fill: #ffffff; stroke: #d0d7de; stroke-width: 1.5; }
+.card.green { stroke: #1a7f37; stroke-width: 2; }
+.card.blue { stroke: #0969da; stroke-width: 2; }
+.zt { font-size: 13px; font-weight: 600; fill: #59636e; letter-spacing: .04em; }
+.h { font-size: 15px; font-weight: 600; }
+.s { font-size: 12.5px; fill: #59636e; }
+.wire { fill: none; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
+.wire.green { stroke: #1a7f37; }
+.wire.blue { stroke: #0969da; }
+.wire.local { stroke: #8c959f; stroke-width: 1.75; }
+.head.green { fill: #1a7f37; } .head.blue { fill: #0969da; } .head.local { fill: #8c959f; }
+.pill { fill: #ffffff; stroke-width: 1.5; }
+.pill.green { stroke: #1a7f37; } .pill.blue { stroke: #0969da; }
+.pt { font-size: 12px; font-weight: 600; }
+.pt.green { fill: #1a7f37; } .pt.blue { fill: #0969da; }
+.ps { font-size: 11.5px; fill: #59636e; }
+@media (prefers-color-scheme: dark) {
+text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif; fill: #e6edf3; }
+.bg { fill: #0d1117; }
+.zone { fill: #151b23; stroke: #3d444d; stroke-width: 1.5; }
+.inner { fill: #0d1117; stroke: #3d444d; stroke-width: 1.5; }
+.addon { fill: #151b23; stroke: #3d444d; stroke-width: 1.5; stroke-dasharray: 6 4; }
+.card { fill: #0d1117; stroke: #3d444d; stroke-width: 1.5; }
+.card.green { stroke: #3fb950; stroke-width: 2; }
+.card.blue { stroke: #4493f8; stroke-width: 2; }
+.zt { font-size: 13px; font-weight: 600; fill: #9198a1; letter-spacing: .04em; }
+.s { font-size: 12.5px; fill: #9198a1; }
+.wire.green { stroke: #3fb950; }
+.wire.blue { stroke: #4493f8; }
+.wire.local { stroke: #6e7681; stroke-width: 1.75; }
+.head.green { fill: #3fb950; } .head.blue { fill: #4493f8; } .head.local { fill: #6e7681; }
+.pill { fill: #0d1117; stroke-width: 1.5; }
+.pill.green { stroke: #3fb950; } .pill.blue { stroke: #4493f8; }
+.pt.green { fill: #3fb950; } .pt.blue { fill: #4493f8; }
+.ps { font-size: 11.5px; fill: #9198a1; }
+}
+</style>
+  <defs>
+    <marker id="ag" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto"><path class="head green" d="M0,0 L10,5 L0,10 z"/></marker>
+    <marker id="ab" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto"><path class="head blue" d="M0,0 L10,5 L0,10 z"/></marker>
+    <marker id="al" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path class="head local" d="M0,0 L10,5 L0,10 z"/></marker>
+  </defs>
+
+  <rect class="bg" x="0" y="0" width="1100" height="720" rx="12"/>
+
+  <!-- Your home -->
+  <rect class="zone" x="520" y="20" width="560" height="540" rx="14"/>
+  <text class="zt" x="540" y="46">YOUR HOME</text>
+  <rect class="inner" x="540" y="60" width="520" height="480" rx="12"/>
+  <text class="h" x="560" y="86">Home Assistant box</text>
+  <rect class="addon" x="560" y="102" width="270" height="420" rx="10"/>
+  <text class="s" x="578" y="124" font-weight="600">Remote Support add-on</text>
+
+  <rect class="card" x="580" y="136" width="230" height="64" rx="8"/>
+  <text class="h" x="596" y="162">NetBird peer</text>
+  <text class="s" x="596" y="182">the encrypted link ends here</text>
+
+  <rect class="card green" x="580" y="216" width="230" height="84" rx="8"/>
+  <text class="h" x="596" y="242">Phone access · HTTPS :443</text>
+  <text class="s" x="596" y="262">certificate for your box's name</text>
+  <text class="s" x="596" y="280">private key made on the box</text>
+
+  <rect class="card blue" x="580" y="320" width="230" height="84" rx="8"/>
+  <text class="h" x="596" y="346">Support API · :8765</text>
+  <text class="s" x="596" y="366">fixed list of maintenance calls</text>
+  <text class="s" x="596" y="384">no cameras, alarms or sensors</text>
+
+  <rect class="card" x="580" y="430" width="230" height="74" rx="8"/>
+  <text class="h" x="596" y="456">Owner panel</text>
+  <text class="s" x="596" y="476">agreement · pause · activity log</text>
+
+  <rect class="card" x="870" y="216" width="170" height="188" rx="8"/>
+  <text class="h" x="955" y="296" text-anchor="middle">Home Assistant</text>
+  <text class="s" x="955" y="316" text-anchor="middle">Core + Supervisor</text>
+
+  <!-- on-box calls -->
+  <path class="wire local" d="M810,258 H864" marker-end="url(#al)"/>
+  <path class="wire local" d="M810,362 H864" marker-end="url(#al)"/>
+  <path class="wire local" d="M695,404 V430"/>
+
+  <!-- Left: phones -->
+  <rect class="card green" x="30" y="216" width="250" height="84" rx="8"/>
+  <text class="h" x="48" y="242">Your phones</text>
+  <text class="s" x="48" y="262">NetBird app</text>
+  <text class="s" x="48" y="280">https://&lt;name&gt;.home.domova.ca</text>
+
+  <!-- Left: Domova -->
+  <rect class="zone" x="20" y="356" width="290" height="300" rx="14"/>
+  <text class="zt" x="40" y="382">DOMOVA</text>
+
+  <rect class="card" x="40" y="396" width="250" height="52" rx="8"/>
+  <text class="h" x="58" y="427">Support staff</text>
+  <path class="wire local" d="M165,448 V466" marker-end="url(#al)"/>
+
+  <rect class="card blue" x="40" y="472" width="250" height="64" rx="8"/>
+  <text class="h" x="58" y="498">Support portal</text>
+  <text class="s" x="58" y="518">support.domova.ca</text>
+
+  <rect class="card" x="40" y="560" width="250" height="80" rx="8"/>
+  <text class="h" x="58" y="586">NetBird server</text>
+  <text class="s" x="58" y="606">network.domova.ca</text>
+  <text class="s" x="58" y="624">introduces devices, carries no traffic</text>
+
+  <!-- Let's Encrypt -->
+  <rect class="card" x="330" y="580" width="170" height="60" rx="8"/>
+  <text class="h" x="415" y="604" text-anchor="middle">Let's Encrypt + DNS</text>
+  <text class="s" x="415" y="624" text-anchor="middle">your box's certificate</text>
+  <path class="wire local" d="M290,520 H415 V574" marker-end="url(#al)"/>
+  <text class="ps" x="358" y="512" text-anchor="middle">signs, keeps name</text>
+
+  <!-- encrypted links -->
+  <path class="wire green" d="M280,258 H572" marker-end="url(#ag)"/>
+  <rect class="pill green" x="320" y="236" width="170" height="44" rx="22"/>
+  <text class="pt green" x="405" y="255" text-anchor="middle">encrypted · TCP 443</text>
+  <text class="ps" x="405" y="271" text-anchor="middle">your box only</text>
+
+  <path class="wire blue" d="M290,490 H440 Q460,490 460,470 V382 Q460,362 480,362 H572" marker-end="url(#ab)"/>
+  <rect class="pill blue" x="326" y="400" width="190" height="44" rx="22"/>
+  <text class="pt blue" x="421" y="419" text-anchor="middle">encrypted · TCP 8765</text>
+  <text class="ps" x="421" y="435" text-anchor="middle">after you accept · not paused</text>
+
+  <!-- Legend -->
+  <g transform="translate(540,596)">
+    <path class="wire green" d="M0,8 H40"/>
+    <text class="s" x="52" y="12">from your phones to your box (WireGuard, via NetBird)</text>
+    <path class="wire blue" d="M0,38 H40"/>
+    <text class="s" x="52" y="42">from Domova support to the support API only (WireGuard, via NetBird)</text>
+    <path class="wire local" d="M0,68 H40"/>
+    <text class="s" x="52" y="72">ordinary call · nothing reaches the rest of your home network</text>
+  </g>
+</svg>

@@ -16,37 +16,7 @@ at any time, and every action is listed there.
 
 ### How it fits together
 
-```mermaid
-flowchart LR
-  subgraph home["Your home"]
-    subgraph box["Home Assistant box"]
-      subgraph addon["Remote Support add-on (its own network)"]
-        nb["NetBird peer"]
-        relay["Phone access, HTTPS :443<br/>certificate for your box's name<br/>(private key made on the box)"]
-        agent["Support API :8765<br/>fixed list of maintenance calls"]
-        panel["Owner panel<br/>agreement · pause · activity"]
-      end
-      ha["Home Assistant<br/>Core + Supervisor"]
-    end
-  end
-  phone["Your phones<br/>NetBird app"]
-  subgraph domova["Domova"]
-    mgmt["network.domova.ca<br/>NetBird server"]
-    portal["support.domova.ca<br/>support portal"]
-    staff["Domova support"]
-  end
-  le["Let's Encrypt<br/>+ DNS"]
-
-  phone == "encrypted, TCP 443<br/>your box only" ==> relay
-  relay --> ha
-  staff --> portal
-  portal == "encrypted, TCP 8765<br/>after you accept · not while paused" ==> agent
-  agent -- "Supervisor / Core API" --> ha
-  panel --- agent
-  nb -.-> mgmt
-  phone -.-> mgmt
-  portal -- "signs your box's certificate request,<br/>keeps its name in DNS" --> le
-```
+![How Domova Remote Support fits together: your phones reach Home Assistant on TCP 443, Domova support reaches only the support API on TCP 8765, both encrypted through NetBird](docs/architecture.svg)
 
 - **Your phones** open Home Assistant at `https://<name>.home.domova.ca` (the name is random and says
   nothing about you). They reach only your box, only on that port, and Home Assistant's own login applies.
