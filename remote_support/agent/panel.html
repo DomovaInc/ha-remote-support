@@ -114,11 +114,13 @@ function render() {
       <dt>Never touched</dt><dd class="chips">${s.blocked_integrations.map((x) => `<span>${esc(x)}</span>`).join("")}</dd>
     </dl><p class="note">Change these in the add-on's Configuration tab. Cameras, alarms, locks, notifications and
       locations are never shared, whatever the settings.</p></div>`;
+  if (s.phone_access && s.phone && s.phone.https) html += `<div class="card" id="phones"></div>`;
   html += `<div class="card"><h2>Activity</h2>${s.audit.length ? `<table><thead><tr><th>When</th><th>Who</th><th>What</th><th>Result</th></tr></thead><tbody>
       ${s.audit.map((e) => `<tr><td class="when">${esc(e.at.replace("T"," ").slice(0,16))}</td><td>${esc(e.who)}</td>
         <td>${esc(e.action)}</td><td class="${e.result === "ok" || e.result === "done" ? "ok" : "bad"}">${esc(e.result)}</td></tr>`).join("")}
       </tbody></table>` : `<p class="muted">Nothing yet.</p>`}</div>`;
   $("#app").innerHTML = html;
+  if ($("#phones")) { drawPhones(); if (!PH.loaded || Date.now() - PH.at > 60000) loadPhones(); }
 
   const agree = $("#agree");
   if (agree) agree.onchange = () => ($("#accept").disabled = !agree.checked);
@@ -128,6 +130,53 @@ function render() {
   on("#resume", () => api("api/pause", {paused: false}));
   on("#withdraw", () => confirm("Withdraw the agreement? Support stops until you accept it again.") ? api("api/withdraw", {}) : null);
   const st = $("#showterms"); if (st) st.onclick = (ev) => { ev.preventDefault(); $("#terms").hidden = !$("#terms").hidden; };
+}
+// ---- your phones: a one-time code (24 h) per phone, shown as a QR code that opens the join page on the phone
+const PH = {loaded: false, at: 0, list: [], pending: [], err: null, made: null};
+async function loadPhones() {
+  try { const d = await api("api/phones"); Object.assign(PH, {loaded: true, at: Date.now(), list: d.phones, pending: d.pending, url: d.url, err: null}); }
+  catch (e) { Object.assign(PH, {loaded: true, at: Date.now(), err: e.message}); }
+  drawPhones();
+}
+const ago = (t) => { if (!t) return ""; const m = (Date.now() - new Date(t)) / 60000;
+  return m < 2 ? "just now" : m < 90 ? `${Math.round(m)} min ago` : m < 2160 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} days ago`; };
+function drawPhones() {
+  const box = $("#phones"); if (!box) return;
+  const m = PH.made;
+  box.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+      <h2 style="margin:0">Your phones</h2><button class="primary" id="addphone">Add a phone</button></div>
+    ${m ? `<div style="display:flex;gap:20px;flex-wrap:wrap;align-items:flex-start;margin:14px 0;padding:14px;border:1px solid var(--line);border-radius:10px">
+        ${m.qr ? `<div style="width:200px;background:#fff;padding:6px;border-radius:8px">${m.qr}</div>` : ""}
+        <div style="flex:1;min-width:220px"><strong>${esc(m.name)}: scan this with the phone's camera</strong>
+          <p>It opens a page with the steps: install NetBird, paste the server and the one-time code, then open your home.</p>
+          <p class="note">Not on that phone? Send it this link: <a href="${esc(m.join_url)}" target="_blank" rel="noopener">${esc(m.join_url)}</a><br>
+          Works once, until ${esc(m.expires)}. Anyone with the link can add one device, so send it only to the phone's owner.</p>
+          <details><summary class="note">Typing it in by hand</summary><dl style="margin-top:6px"><dt>Server</dt><dd><code>${esc(m.management_url)}</code></dd>
+            <dt>Setup key</dt><dd><code style="word-break:break-all">${esc(m.key)}</code></dd></dl></details>
+          <button id="phonedone" style="margin-top:8px">Done</button></div></div>` : ""}
+    ${PH.err ? `<p class="bad">${esc(PH.err)}</p>` : !PH.loaded ? `<p class="muted">Loading…</p>`
+      : PH.list.length ? `<table style="margin-top:10px"><thead><tr><th>Phone</th><th>Last online</th><th></th></tr></thead><tbody>
+        ${PH.list.map((p) => `<tr><td>${esc(p.name)} <span class="muted">${esc(p.os || "")}</span></td>
+          <td>${p.connected ? '<span class="ok">online now</span>' : esc(ago(p.last_seen))}</td>
+          <td style="text-align:right"><button class="danger" data-rmphone="${esc(p.id)}" data-name="${esc(p.name)}">Remove</button></td></tr>`).join("")}</tbody></table>`
+      : `<p class="muted" style="margin-top:10px">No phones yet. Click <em>Add a phone</em> and scan the code with it.</p>`}
+    ${PH.pending.length ? `<p class="note">Codes waiting to be used: ${PH.pending.map((x) => `${esc(x.name)} (until ${esc(x.expires)})`).join(", ")}.</p>` : ""}
+    <p class="note">Phones reach only this box: Home Assistant at <strong>${esc(PH.url || "")}</strong> and the household app on port 8443.
+      At home, the household app also works without NetBird. Remove a lost phone here and it is cut off at once.</p>`;
+  $("#addphone").onclick = async () => {
+    const name = prompt("Whose phone is it? (for example: Pat's iPhone)", "");
+    if (name === null) return;
+    const b = $("#addphone"); b.disabled = true; b.textContent = "…";
+    try { PH.made = {...await api("api/phones", {name: name.trim()}), name: name.trim() || "Phone"}; await loadPhones(); }
+    catch (e) { alert(e.message); } finally { drawPhones(); }
+  };
+  const d = $("#phonedone"); if (d) d.onclick = () => { PH.made = null; loadPhones(); };
+  for (const b of box.querySelectorAll("[data-rmphone]")) b.onclick = async () => {
+    if (!confirm(`Remove ${b.dataset.name}? It can no longer reach your home until it is added again.`)) return;
+    b.disabled = true;
+    try { await api(`api/phones/${encodeURIComponent(b.dataset.rmphone)}/remove`, {}); } catch (e) { alert(e.message); }
+    await loadPhones();
+  };
 }
 async function load() {
   try { state = await api("api/state"); render(); }
@@ -141,7 +190,7 @@ $("#back").onclick = () => {
   else top.location.href = "/config";
 };
 load();
-setInterval(() => { if (!document.hidden && !$("#agree")) load(); }, 15000);
+setInterval(() => { if (!document.hidden && !$("#agree") && !PH.made) load(); }, 15000);
 </script>
 </body>
 </html>

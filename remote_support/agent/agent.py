@@ -53,7 +53,7 @@ OPTIONS = json.loads((DATA / "options.json").read_text())
 STATE_FILE = DATA / "state.json"
 AUDIT_FILE = DATA / "audit.log"
 AGREEMENT_FILE = HERE / "agreement.md"
-AGENT_VERSION = "0.3.0"
+AGENT_VERSION = "0.4.0"
 AGREEMENT_VERSION = "6"  # 2: Marketplace updates, 3: removing add-ons and integrations, 4: waiting mode, 5: phone access,
 # 6: support manages household people
 IFACE = os.environ.get("RS_IFACE", "wt0")
@@ -703,6 +703,10 @@ async def support_auth(request, handler):
         audit(who(request), f"{request.method} {request.path}", "bad token")
         await asyncio.sleep(1)
         return jresp({"error": "bad token"}, 401)
+    pu = request.headers.get("X-Portal-URL", "")  # where the owner's "Add a phone" asks for a code
+    if pu != STATE.d.get("portal_url") and PORTAL_URL_RE.match(pu):
+        STATE.d["portal_url"] = pu
+        STATE.save()
     if not STATE.enabled and request.path not in WAITING_PATHS:
         return jresp({"error": "waiting for the owner to accept the updated agreement",
                       "waiting_for_agreement": True}, 403)
@@ -1511,8 +1515,69 @@ async def on_cleanup(app):
     await HA.http.close()
 
 
+# --------------------------------------------------------------- owner's phones (panel)
+# "Add a phone": the box asks its provider's portal (with its own token) for a one-time NetBird code and a
+# join page, and shows the page as a QR code. No staff involved. The portal learns nothing new from it.
+PORTAL_URL_RE = re.compile(r"^https?://[A-Za-z0-9.-]+(:\d{1,5})?$")
+
+
+async def portal_call(method, path, body=None):
+    base = STATE.d.get("portal_url")
+    if ENROLL is None:
+        raise fail(409, "not enrolled with a support provider")
+    if not base:
+        raise fail(409, "the provider's portal has not been in touch yet; try again in about 10 minutes")
+    try:
+        async with HA.http.request(method, f"{base}/api/box/{path}", json=body, timeout=ClientTimeout(total=40),
+                                   headers={"Authorization": f"Bearer {ENROLL['t']}", "X-Box": ENROLL["n"]}) as r:
+            d = await r.json(content_type=None)
+            status = r.status
+    except (ClientError, asyncio.TimeoutError, OSError, ValueError) as e:
+        raise fail(502, f"could not reach your provider: {e.__class__.__name__}")
+    if status >= 300:
+        raise fail(502 if status >= 500 else status if status in (400, 404, 409, 429) else 502,
+                   (d or {}).get("error", f"provider answered {status}") if isinstance(d, dict) else f"provider answered {status}")
+    return d
+
+
+async def qr_svg(text):
+    """QR code as SVG (qrencode from the image); None when it is missing - the panel then shows the link."""
+    try:
+        p = await asyncio.create_subprocess_exec("qrencode", "-t", "SVG", "-m", "2", "-l", "M", "-o", "-", text,
+                                                 stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
+        out, _ = await asyncio.wait_for(p.communicate(), 10)
+        return out.decode() if p.returncode == 0 and b"<svg" in out[:400] else None
+    except (OSError, asyncio.TimeoutError):
+        return None
+
+
+async def p_phones(request):
+    if not PHONE:
+        raise fail(409, "phone access is off (Configuration tab)")
+    return jresp(await portal_call("GET", "phones"))
+
+
+async def p_phone_add(request):
+    if not PHONE:
+        raise fail(409, "phone access is off (Configuration tab)")
+    b = await body_of(request)
+    d = await portal_call("POST", "phones", {"name": str(b.get("name") or "")[:40]})
+    audit(owner(request), f"made a one-time code for a phone ({b.get('name') or 'Phone'})")
+    d["qr"] = await qr_svg(d["join_url"])
+    return jresp(d)
+
+
+async def p_phone_remove(request):
+    d = await portal_call("POST", f"phones/{request.match_info['pid']}/remove")
+    audit(owner(request), f"removed the phone {d.get('removed')}")
+    return jresp(d)
+
+
 def main():
     app = web.Application(middlewares=[ingress_only])
+    app.router.add_get("/api/phones", p_phones)
+    app.router.add_post("/api/phones", p_phone_add)
+    app.router.add_post("/api/phones/{pid}/remove", p_phone_remove)
     app.router.add_get("/", p_index)
     app.router.add_get("/api/state", p_state)
     app.router.add_post("/api/accept", p_accept)

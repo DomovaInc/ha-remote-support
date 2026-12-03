@@ -46,6 +46,15 @@
   .ents small { color:var(--muted) }
   .chips span { display:inline-block; border:1px solid var(--line); border-radius:6px; padding:0 6px; margin:1px; font-size:12px }
   .preview section { margin-bottom:8px }
+  .tabs { display:flex; gap:6px; flex-wrap:wrap; margin:14px 0 10px }
+  .tabs button.sel { background:var(--soft); border-color:var(--accent); color:var(--accent) }
+  .sec { border:1px solid var(--line); border-radius:10px; padding:10px 12px; margin:10px 0; background:var(--bg) }
+  .sec > .row input[type=text] { max-width:260px; font-weight:600 }
+  .crd { display:flex; gap:8px; align-items:center; padding:5px 0; border-top:1px solid var(--line) }
+  .crd .grow { flex:1; min-width:0 } .crd small { color:var(--muted) }
+  .crd input[type=text] { max-width:180px; padding:4px 8px; font-size:13px }
+  .ico { padding:2px 8px; font-size:13px; font-weight:600 }
+  .pick { margin-top:8px; border-top:1px dashed var(--line); padding-top:8px }
   a { color:var(--accent) }
   code { background:var(--soft); padding:1px 6px; border-radius:6px }
 </style>
@@ -70,7 +79,7 @@ async function busy(btn, fn) {
   const t = btn.textContent; btn.disabled = true; btn.textContent = "…";
   try { await fn(); } catch (e) { alert(e.message); } finally { btn.disabled = false; btn.textContent = t; }
 }
-let S = null, edit = null, preview = null;
+let S = null, edit = null, preview = null, build = null;
 
 function areaName(id) { return id === "*" ? "All rooms" : (S.areas.find((a) => a.id === id) || {name: id}).name; }
 function status(p) {
@@ -82,6 +91,7 @@ function status(p) {
 
 function render() {
   if (edit) return renderEdit();
+  if (build) return renderBuild();
   let h = "";
   if (!S.connected) h += `<div class="card warn">Not connected to Home Assistant yet; rooms and devices show up once it is.</div>`;
   const u = S.urls;
@@ -103,11 +113,16 @@ function render() {
         <button class="small danger" data-act="del" data-id="${p.id}">Remove</button></div></td></tr>
       ${preview && preview.id === p.id ? `<tr><td colspan="4" class="preview">${previewHtml(preview.d)}</td></tr>` : ""}`).join("")}
     </tbody></table>` : `<p class="muted">Nobody yet. Add the adults and kids who live here.</p>`}</div>`;
-  h += `<div class="card"><h2>Dashboards</h2>
-    <p>Everyone gets an <strong>automatic dashboard</strong>: their rooms, with the devices they may use. Custom dashboards
-    (your own views and cards per person) are coming; ${S.dashboards.length ? `${S.dashboards.length} saved.` : "none saved yet."}</p>
-    ${S.dashboards.map((d) => `<div class="row between"><span>${esc(d.name)} <span class="muted">· ${d.views.length} view${d.views.length === 1 ? "" : "s"}</span></span>
-      <button class="small danger" data-dash="${d.id}">Remove</button></div>`).join("")}</div>`;
+  const users = (id) => S.people.filter((p) => p.dashboard === id).map((p) => p.name);
+  h += `<div class="card"><div class="row between"><h2 style="margin:0">Dashboards</h2><button class="primary" id="newdash">New dashboard</button></div>
+    <p>Without one, a person gets the <strong>automatic dashboard</strong>: a section per room, with the devices they may use.
+    A custom dashboard picks the tabs, sections and devices. Each person still sees only what they may use.</p>
+    ${S.dashboards.length ? `<table><thead><tr><th>Name</th><th>Tabs</th><th>Used by</th><th></th></tr></thead><tbody>
+    ${S.dashboards.map((d) => `<tr><td><strong>${esc(d.name)}</strong></td><td>${d.views.map((v) => esc(v.title || "Home")).join(", ")}</td>
+      <td>${esc(users(d.id).join(", ")) || '<span class="muted">nobody yet</span>'}</td>
+      <td><div class="row" style="justify-content:flex-end"><button class="small" data-editdash="${d.id}">Edit</button>
+      <button class="small" data-copydash="${d.id}">Copy</button><button class="small danger" data-dash="${d.id}">Remove</button></div></td></tr>`).join("")}
+    </tbody></table>` : ""}</div>`;
   h += `<div class="card"><h2>Activity</h2>${S.log.length ? `<table><thead><tr><th>When</th><th>Who</th><th>What</th><th></th></tr></thead><tbody>
     ${S.log.slice(0, 100).map((e) => `<tr><td class="when">${esc(e.at.replace("T", " ").slice(0, 16))}</td><td>${esc(e.who)}</td>
       <td>${esc(e.action)}${e.entity ? ` <span class="muted">${esc(e.entity)}</span>` : ""}</td>
@@ -116,6 +131,11 @@ function render() {
   $("#app").innerHTML = h;
   $("#add").onclick = () => { edit = {new: true, role: "kid", name: "", areas: [], domains: [...S.kid_default], allow: [], deny: [], expires: null, dashboard: null}; render(); };
   for (const b of document.querySelectorAll("[data-act]")) b.onclick = () => act(b, b.dataset.act, S.people.find((p) => p.id === b.dataset.id));
+  $("#newdash").onclick = () => startBuild(null);
+  for (const b of document.querySelectorAll("[data-editdash]")) b.onclick = () => startBuild(S.dashboards.find((d) => d.id === b.dataset.editdash));
+  for (const b of document.querySelectorAll("[data-copydash]")) b.onclick = () => {
+    const d = JSON.parse(JSON.stringify(S.dashboards.find((x) => x.id === b.dataset.copydash)));
+    startBuild({...d, id: null, name: `${d.name} (copy)`}, true); };
   for (const b of document.querySelectorAll("[data-dash]")) b.onclick = () => busy(b, async () => {
     if (confirm("Remove this dashboard? People using it go back to the automatic one.")) { await api(`api/household/dashboards/${b.dataset.dash}`, undefined, "DELETE"); await load(); } });
 }
@@ -208,12 +228,134 @@ function renderEdit() {
   });
 }
 
+// ---------------------------------------------------------------- dashboard builder
+// A dashboard: tabs (views) > sections > cards. A card is one device ({type:"entity", entity_id, name?}) or a whole
+// room ({type:"area", area_id}: every device in it the person may use). Nobody ever sees a card they may not use.
+function startBuild(d, copy) {
+  const used = d && d.id ? S.people.filter((p) => p.dashboard === d.id).map((p) => p.id) : [];
+  build = {d: d ? JSON.parse(JSON.stringify(d)) : {id: null, name: "", views: [{title: "Home", sections: []}]},
+           view: 0, adding: null, q: "", used: new Set(used), was: new Set(used), pv: null, pvFor: "", fresh: !d || copy};
+  render(); window.scrollTo(0, 0);
+}
+function entName(id) { const e = S.entities.find((x) => x.entity_id === id); return e ? e.name : id; }
+function domLabel(id) { const d = S.domains.find((x) => x.id === id.split(".")[0]); return d ? d.label : id.split(".")[0]; }
+function everyRoom() {
+  const rooms = S.areas.filter((a) => S.entities.some((e) => e.area === a.id));
+  return rooms.map((a) => ({title: a.name, cards: [{type: "area", area_id: a.id}]}));
+}
+function renderBuild() {
+  const B = build, d = B.d, v = d.views[B.view];
+  const cardRow = (c, si, ci, n) => `<div class="crd">
+    <span class="grow">${c.type === "area" ? `<strong>Whole room: ${esc(areaName(c.area_id))}</strong> <small>· every device in it they may use</small>`
+      : `${esc(entName(c.entity_id))} <small>· ${esc(domLabel(c.entity_id))} · ${esc(c.entity_id)}</small>`}</span>
+    ${c.type === "entity" ? `<input type="text" placeholder="Label (optional)" maxlength="40" data-label="${si}.${ci}" value="${esc(c.name || "")}">` : ""}
+    <button class="ico" data-b="cup" data-i="${si}.${ci}" ${ci ? "" : "disabled"} title="Move up">↑</button>
+    <button class="ico" data-b="cdown" data-i="${si}.${ci}" ${ci < n - 1 ? "" : "disabled"} title="Move down">↓</button>
+    <button class="ico danger" data-b="cdel" data-i="${si}.${ci}" title="Remove">×</button></div>`;
+  const picker = (si) => {
+    const have = new Set(v.sections[si].cards.filter((c) => c.type === "entity").map((c) => c.entity_id));
+    const q = B.q.toLowerCase();
+    const list = S.entities.filter((x) => !have.has(x.entity_id) && (!q || x.name.toLowerCase().includes(q) || x.entity_id.includes(q)
+      || (x.area && areaName(x.area).toLowerCase().includes(q))));
+    return `<div class="pick"><div class="row"><input type="search" id="bq" placeholder="Search devices or rooms…" value="${esc(B.q)}" style="max-width:300px">
+        <select id="broom"><option value="">Add a whole room…</option>${S.areas.map((a) => `<option value="${esc(a.id)}">${esc(a.name)}</option>`).join("")}</select>
+        <button class="small" data-b="done">Done</button></div>
+      <div class="ents" id="blist">${list.slice(0, 80).map((x) => `<div><span>${esc(x.name)} <small>${esc(x.area ? areaName(x.area) : "no room")} · ${esc(domLabel(x.entity_id))}</small></span>
+        <button class="small" data-b="add" data-e="${esc(x.entity_id)}">Add</button></div>`).join("") || '<div class="muted">No devices match.</div>'}
+        ${list.length > 80 ? `<div class="muted">${list.length - 80} more: search to narrow it down.</div>` : ""}</div></div>`;
+  };
+  const sec = (s, si) => `<div class="sec"><div class="row between"><input type="text" placeholder="Section title" maxlength="40" data-stitle="${si}" value="${esc(s.title)}">
+      <div class="row"><button class="ico" data-b="sup" data-i="${si}" ${si ? "" : "disabled"} title="Move up">↑</button>
+      <button class="ico" data-b="sdown" data-i="${si}" ${si < v.sections.length - 1 ? "" : "disabled"} title="Move down">↓</button>
+      <button class="ico danger" data-b="sdel" data-i="${si}" title="Remove section">×</button></div></div>
+    ${s.cards.map((c, ci) => cardRow(c, si, ci, s.cards.length)).join("") || '<p class="muted" style="margin:6px 0">No cards yet.</p>'}
+    ${B.adding === si ? picker(si) : `<button class="small" data-b="adding" data-i="${si}" style="margin-top:6px">+ Add devices</button>`}</div>`;
+  $("#app").innerHTML = `<div class="card"><div class="row between"><h2 style="margin:0">${d.id ? `Edit dashboard` : "New dashboard"}</h2>
+      <button class="small" data-b="cancel">Cancel</button></div>
+    <label>Name</label><input type="text" id="bname" maxlength="40" placeholder="e.g. Kids, Guest, Kitchen tablet" value="${esc(d.name)}">
+    ${B.fresh && !d.views.some((x) => x.sections.length) ? `<p class="note">Start empty, or <a href="#" data-b="rooms">fill this tab with a section per room</a>.</p>` : ""}
+    <div class="tabs">${d.views.map((x, i) => `<button data-b="view" data-i="${i}" class="${i === B.view ? "sel" : ""}">${esc(x.title || "Untitled")}</button>`).join("")}
+      ${d.views.length < 10 ? `<button data-b="vadd">+ Tab</button>` : ""}</div>
+    <div class="row"><input type="text" id="vtitle" maxlength="40" placeholder="Tab title" value="${esc(v.title)}" style="max-width:220px">
+      <button class="ico" data-b="vleft" ${B.view ? "" : "disabled"} title="Move left">←</button>
+      <button class="ico" data-b="vright" ${B.view < d.views.length - 1 ? "" : "disabled"} title="Move right">→</button>
+      ${d.views.length > 1 ? `<button class="small danger" data-b="vdel">Remove tab</button>` : ""}</div>
+    ${v.sections.map(sec).join("")}
+    <button data-b="sadd" style="margin-top:6px">+ Section</button>
+    <h3>Who uses it</h3>
+    ${S.people.length ? `<div class="checks">${S.people.map((p) => `<label><input type="checkbox" data-used="${p.id}" ${B.used.has(p.id) ? "checked" : ""}> ${esc(p.name)}
+      <span class="muted">${p.role === "kid" ? "kid" : "adult"}${p.dashboard && p.dashboard !== d.id ? " · has another" : ""}</span></label>`).join("")}</div>`
+      : '<p class="muted">Add people first.</p>'}
+    <h3>Preview</h3>
+    <div class="row"><select id="pvfor" style="max-width:240px"><option value="">As…</option>${S.people.map((p) => `<option value="${p.id}" ${B.pvFor === p.id ? "selected" : ""}>${esc(p.name)}</option>`).join("")}</select>
+      <span class="note" style="margin:0">Exactly what they would see. Cards they may not use are left out.</span></div>
+    ${B.pv ? `<div class="preview" style="margin-top:8px">${B.pv.views.map((x) => `<h3>${esc(x.title)}</h3>${previewHtml({views: [x]})}`).join("") || previewHtml(B.pv)}
+      ${B.pvHidden ? `<p class="note">${B.pvHidden} card${B.pvHidden === 1 ? "" : "s"} hidden for this person.</p>` : ""}</div>` : ""}
+    <div class="row" style="margin-top:18px"><button class="primary" data-b="save">Save</button><button data-b="cancel">Cancel</button></div></div>`;
+  // typing keeps its focus: no re-render
+  $("#bname").oninput = (e) => { d.name = e.target.value; };
+  $("#vtitle").oninput = (e) => { v.title = e.target.value; };
+  for (const x of document.querySelectorAll("[data-stitle]")) x.oninput = () => { v.sections[+x.dataset.stitle].title = x.value; };
+  for (const x of document.querySelectorAll("[data-label]")) x.oninput = () => {
+    const [si, ci] = x.dataset.label.split(".").map(Number); const c = v.sections[si].cards[ci];
+    if (x.value.trim()) c.name = x.value; else delete c.name; };
+  for (const x of document.querySelectorAll("[data-used]")) x.onchange = () => { x.checked ? B.used.add(x.dataset.used) : B.used.delete(x.dataset.used); };
+  if ($("#bq")) { $("#bq").oninput = (e) => { B.q = e.target.value; const pos = e.target.selectionStart; renderBuild(); const n = $("#bq"); n.focus(); n.setSelectionRange(pos, pos); }; }
+  if ($("#broom")) $("#broom").onchange = (e) => { if (e.target.value) { v.sections[B.adding].cards.push({type: "area", area_id: e.target.value}); renderBuild(); } };
+  $("#pvfor").onchange = (e) => { B.pvFor = e.target.value; showPreview(); };
+  for (const b of document.querySelectorAll("[data-b]")) b.onclick = (ev) => { ev.preventDefault(); buildAct(b); };
+}
+async function showPreview() {
+  const B = build;
+  if (!B.pvFor) { B.pv = null; return renderBuild(); }
+  try {
+    B.pv = await api("api/household/dashboards/preview", {uid: B.pvFor, dashboard: B.d});
+    const shown = new Set(); B.pv.views.forEach((v) => v.sections.forEach((s) => s.cards.forEach((c) => shown.add(c.entity_id))));
+    const asked_ids = new Set(); B.d.views.forEach((v) => v.sections.forEach((s) => s.cards.forEach((c) => c.type === "entity" && asked_ids.add(c.entity_id))));
+    B.pvHidden = [...asked_ids].filter((e) => !shown.has(e)).length;
+  } catch (e) { alert(e.message); B.pv = null; }
+  renderBuild();
+}
+function move(arr, i, by) { const j = i + by; if (j < 0 || j >= arr.length) return; [arr[i], arr[j]] = [arr[j], arr[i]]; }
+async function buildAct(b) {
+  const B = build, d = B.d, v = d.views[B.view], a = b.dataset.b;
+  const [si, ci] = (b.dataset.i || "").split(".").map(Number);
+  if (a === "cancel") { if (!confirm("Leave without saving?")) return; build = null; return render(); }
+  if (a === "save") return busy(b, async () => {
+    if (!d.name.trim()) throw new Error("Give the dashboard a name.");
+    const saved = await api(d.id ? `api/household/dashboards/${d.id}` : "api/household/dashboards", {name: d.name.trim(), views: d.views});
+    for (const p of S.people) {
+      const want = B.used.has(p.id), had = p.dashboard === saved.id;
+      if (want && !had) await api(`api/household/people/${p.id}`, {dashboard: saved.id});
+      if (!want && had) await api(`api/household/people/${p.id}`, {dashboard: null});
+    }
+    build = null; await load();
+  });
+  if (a === "rooms") v.sections.push(...everyRoom());
+  if (a === "view") { B.view = +b.dataset.i; B.adding = null; }
+  if (a === "vadd") { d.views.push({title: `Tab ${d.views.length + 1}`, sections: []}); B.view = d.views.length - 1; B.adding = null; }
+  if (a === "vleft" || a === "vright") { const by = a === "vleft" ? -1 : 1; move(d.views, B.view, by); B.view += by; }
+  if (a === "vdel" && confirm(`Remove the tab "${v.title}" and its sections?`)) { d.views.splice(B.view, 1); B.view = 0; B.adding = null; }
+  if (a === "sadd") { v.sections.push({title: v.sections.length ? "" : "Favourites", cards: []}); B.adding = v.sections.length - 1; B.q = ""; }
+  if (a === "sup") move(v.sections, si, -1);
+  if (a === "sdown") move(v.sections, si, 1);
+  if (a === "sdel" && (!v.sections[si].cards.length || confirm("Remove this section and its cards?"))) { v.sections.splice(si, 1); B.adding = null; }
+  if (a === "cup") move(v.sections[si].cards, ci, -1);
+  if (a === "cdown") move(v.sections[si].cards, ci, 1);
+  if (a === "cdel") v.sections[si].cards.splice(ci, 1);
+  if (a === "adding") { B.adding = si; B.q = ""; }
+  if (a === "done") B.adding = null;
+  if (a === "add") v.sections[B.adding].cards.push({type: "entity", entity_id: b.dataset.e});
+  if (B.pvFor && a !== "view") return showPreview();
+  renderBuild();
+}
+
 async function load() {
   try { S = await api("api/household"); render(); }
   catch (err) { $("#app").innerHTML = `<div class="card bad">Could not load: ${esc(err.message)}</div>`; }
 }
 load();
-setInterval(() => { if (!document.hidden && !edit) load(); }, 30000);
+setInterval(() => { if (!document.hidden && !edit && !build) load(); }, 30000);
 </script>
 </body>
 </html>

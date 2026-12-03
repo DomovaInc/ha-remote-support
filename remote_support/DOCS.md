@@ -38,6 +38,14 @@ and alarm integrations listed under *blocked integrations*.
 | `installable_addons` | Add-ons support may install or restart |
 | `blocked_integrations` | Integrations support may never set up or reload |
 
+## Your phones
+
+With `phone_access` on, open this add-on's panel and click **Add a phone** under *Your phones*. Scan the QR
+code with the phone's camera. It opens a page with the steps: install the NetBird app, paste your provider's
+server and a one-time code (good for one phone, 24 hours), then open your home. The phone then reaches only
+this box, from anywhere. *Your phones* lists every phone with when it was last online; **Remove** cuts a lost
+phone off at once. At home, the household app also works without NetBird.
+
 ## Household: adults and kids
 
 Home Assistant only knows admins and non-admins, and a non-admin can still control every
@@ -56,8 +64,9 @@ household app instead, which allows only what you chose for each person.
   after 30 days.
 - **Preview** shows exactly what a person sees. **Sign out** ends their sign-ins everywhere, and a new
   PIN or password does the same. Five wrong tries lock the person for a while.
-- **Dashboards:** everyone gets an automatic one with a section per room. Custom dashboards (your own
-  views and cards per person) are coming. A card for a device the person may not use is never shown.
+- **Dashboards:** everyone gets an automatic one with a section per room. **New dashboard** builds your own:
+  tabs, sections, and cards for one device (with your own label) or a whole room. Tick who uses it, and
+  **Preview** as any person before saving. A card for a device the person may not use is never shown.
 - Every action is listed under **Activity** on the Household page, with who did it. With `allow_household` on,
   your support provider can manage people for you (names and settings only); each change also shows up as a
   notification. Support never sees device states, previews or the activity list.

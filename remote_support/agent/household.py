@@ -366,9 +366,9 @@ def auto_dashboard(u):
     return {"id": None, "name": "Home", "views": [{"title": "Home", "sections": sections}]}
 
 
-def resolve(u):
-    """The dashboard this person sees, with every card checked against their access."""
-    dash = Store.d["dashboards"].get(u.get("dashboard") or "") or auto_dashboard(u)
+def resolve(u, dash=None):
+    """The dashboard this person sees (or would see with `dash`), every card checked against their access."""
+    dash = dash or Store.d["dashboards"].get(u.get("dashboard") or "") or auto_dashboard(u)
     views = []
     for v in dash.get("views", []):
         sections = []
@@ -381,6 +381,8 @@ def resolve(u):
                     x = card(u, eid) if eid and eid not in seen else None
                     if x:
                         seen.add(eid)
+                        if c.get("name"):
+                            x["name"] = c["name"]
                         cards.append(x)
             if cards:
                 sections.append({"title": s.get("title") or "", "cards": cards})
@@ -474,7 +476,8 @@ def clean_dashboard(b, did=None):
             out_c = []
             for c in cards:
                 if isinstance(c, dict) and c.get("type") == "entity" and ENTITY_RE.match(str(c.get("entity_id"))):
-                    out_c.append({"type": "entity", "entity_id": c["entity_id"]})
+                    label = str(c.get("name") or "").strip()[:40]
+                    out_c.append({"type": "entity", "entity_id": c["entity_id"], **({"name": label} if label else {})})
                 elif isinstance(c, dict) and c.get("type") == "area" and re.match(r"^[a-z0-9_]{1,64}$", str(c.get("area_id"))):
                     out_c.append({"type": "area", "area_id": c["area_id"]})
                 else:
@@ -531,6 +534,11 @@ async def lan_url():
     return None
 
 
+async def app_urls():
+    phone = CFG["phone_url"]()
+    return {"lan": await lan_url(), "remote": f"{phone}:{APP_TLS_PORT}" if phone else None}
+
+
 async def a_get(request):
     ents = [{"entity_id": e, "name": (s.get("attributes") or {}).get("friendly_name") or e,
              "domain": e.split(".", 1)[0], "area": Live.area_of(e)}
@@ -545,7 +553,7 @@ async def a_get(request):
         "kid_default": KID_DEFAULT,
         "entities": ents,
         "dashboards": list(Store.d["dashboards"].values()),
-        "urls": {"lan": await lan_url(), "remote": f"{phone}:{APP_TLS_PORT}" if phone else None},
+        "urls": await app_urls(),
         "log": read_log(),
     })
 
@@ -563,6 +571,7 @@ async def s_get(request):
         "kid_default": KID_DEFAULT,
         "entities": ents,
         "dashboards": [{"id": d["id"], "name": d["name"]} for d in Store.d["dashboards"].values()],
+        "urls": await app_urls(),
     })
 
 
@@ -638,6 +647,16 @@ async def a_dash_set(request):
     return jresp(d)
 
 
+async def a_dash_preview(request):
+    """What a person would see with an unsaved dashboard, before the owner saves or assigns it."""
+    b = await body(request)
+    u = Store.users().get(str(b.get("uid") or ""))
+    if not u:
+        raise fail(404, "no such person")
+    d = b.get("dashboard") if isinstance(b.get("dashboard"), dict) else {}
+    return jresp(resolve(u, clean_dashboard({**d, "name": d.get("name") or "Preview"}, "preview")))
+
+
 async def a_dash_del(request):
     did = request.match_info["did"]
     d = Store.d["dashboards"].pop(did, None)
@@ -665,6 +684,7 @@ def add_admin_routes(r):
     r.add_post("/api/household/people/{uid}/signout", a_user_signout)
     r.add_delete("/api/household/people/{uid}", a_user_del)
     r.add_get("/api/household/people/{uid}/preview", a_preview)
+    r.add_post("/api/household/dashboards/preview", a_dash_preview)  # before {did}
     r.add_post("/api/household/dashboards", a_dash_set)
     r.add_post("/api/household/dashboards/{did}", a_dash_set)
     r.add_delete("/api/household/dashboards/{did}", a_dash_del)
