@@ -19,6 +19,11 @@ configuration:
     description: >-
       Lets support install and update community items from the Marketplace (formerly HACS), as the support
       agreement says. Community code is not reviewed by Home Assistant. Turn off to keep support out of them.
+  allow_household:
+    name: Allow household management
+    description: >-
+      Lets support add, change, turn off and remove the people in your household app and set their PIN or
+      password. Support never sees device states or what anyone did. Turn off to manage them only yourself.
   phone_access:
     name: Phone access
     description: >-
@@ -29,7 +34,7 @@ configuration:
     name: Household app
     description: >-
       Sign-ins for your family (adults with a password, kids with a PIN) that see and control only the rooms
-      and devices you choose. Manage people under Household in this add-on's panel. Support never sees it.
+      and devices you choose. Manage people under Household in this add-on's panel (support can help, see Allow household management).
   installable_addons:
     name: Add-ons support may install
   blocked_integrations:

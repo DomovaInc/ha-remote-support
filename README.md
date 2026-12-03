@@ -23,8 +23,8 @@ at any time, and every action is listed there.
 - **Support** reaches only the add-on's support API, only after you accepted the agreement and never
   while support is paused. Every call is listed in the panel.
 - **Your family** signs in to the household app (adults with a password, kids with a PIN) and sees only
-  the rooms and devices you picked for them. Kids never get locks, alarms or cameras. See the add-on's
-  Documentation tab.
+  the rooms and devices you picked for them. Kids never get locks, alarms or cameras. You or your support
+  provider manage the people (support sees names and settings only). See the add-on's Documentation tab.
 - **Nothing else:** boxes can't reach each other, and nothing reaches the rest of your home network.
   Connections are WireGuard-encrypted and go straight between devices when possible; the NetBird server
   only introduces them.

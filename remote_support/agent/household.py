@@ -495,6 +495,11 @@ async def body(request):
     return b
 
 
+def actor(request):
+    """Who made a change: the owner (ingress) or, through the support API, "support (<staff name>)"."""
+    return request.get("hh_actor") or CFG["owner"](request)
+
+
 def user_or_404(request):
     u = Store.users().get(request.match_info["uid"])
     if not u:
@@ -545,6 +550,22 @@ async def a_get(request):
     })
 
 
+async def s_get(request):
+    """For support: who is set up and what they may use. Never device states, previews or the activity log."""
+    names = {e: (st.get("attributes") or {}).get("friendly_name") or e for e, st in Live.states.items()}
+    ents = [{"entity_id": e, "name": names[e], "domain": e.split(".", 1)[0], "area": Live.area_of(e)}
+            for e in sorted(names) if e.split(".", 1)[0] in DOMAINS]
+    return jresp({
+        "people": sorted((public(u) for u in Store.users().values()), key=lambda u: (u["role"], u["name"].lower())),
+        "areas": sorted(({"id": k, "name": v} for k, v in Live.areas.items()), key=lambda a: a["name"].lower()),
+        "domains": [{"id": d, "label": LABELS.get(d, d), "control": d in CONTROL, "kid_never": d in KID_NEVER}
+                    for d in sorted(DOMAINS, key=lambda d: LABELS.get(d, d))],
+        "kid_default": KID_DEFAULT,
+        "entities": ents,
+        "dashboards": [{"id": d["id"], "name": d["name"]} for d in Store.d["dashboards"].values()],
+    })
+
+
 async def a_user_add(request):
     b = await body(request)
     u = clean_user(b)
@@ -553,7 +574,7 @@ async def a_user_add(request):
     u["created"] = CFG["now"]()
     Store.users()[u["id"]] = u
     Store.save()
-    log(CFG["owner"](request), f"added {u['role']} {u['name']}", uid=u["id"])
+    log(actor(request), f"added {u['role']} {u['name']}", uid=u["id"])
     return jresp(public(u))
 
 
@@ -567,7 +588,7 @@ async def a_user_set(request):
     for s in list(Live.subs):  # open screens re-check every card on their next update
         if s.uid == u["id"]:
             s.close()
-    log(CFG["owner"](request), f"changed access for {new['name']}", uid=u["id"])
+    log(actor(request), f"changed access for {new['name']}", uid=u["id"])
     return jresp(public(new))
 
 
@@ -578,7 +599,7 @@ async def a_user_secret(request):
     u.pop("locked_until", None)
     revoke(u["id"])
     Store.save()
-    log(CFG["owner"](request), f"set a new {'PIN' if u['role'] == 'kid' else 'password'} for {u['name']}", uid=u["id"])
+    log(actor(request), f"set a new {'PIN' if u['role'] == 'kid' else 'password'} for {u['name']}", uid=u["id"])
     return jresp({"ok": True})
 
 
@@ -588,7 +609,7 @@ async def a_user_signout(request):
     u.pop("locked_until", None)
     u.pop("failed", None)
     Store.save()
-    log(CFG["owner"](request), f"signed {u['name']} out everywhere", uid=u["id"])
+    log(actor(request), f"signed {u['name']} out everywhere", uid=u["id"])
     return jresp({"ok": True})
 
 
@@ -597,7 +618,7 @@ async def a_user_del(request):
     revoke(u["id"])
     del Store.users()[u["id"]]
     Store.save()
-    log(CFG["owner"](request), f"removed {u['name']}", uid=u["id"])
+    log(actor(request), f"removed {u['name']}", uid=u["id"])
     return jresp({"ok": True})
 
 
@@ -613,7 +634,7 @@ async def a_dash_set(request):
     d = clean_dashboard(await body(request), did)
     Store.d["dashboards"][d["id"]] = d
     Store.save()
-    log(CFG["owner"](request), f"saved dashboard {d['name']}")
+    log(actor(request), f"saved dashboard {d['name']}")
     return jresp(d)
 
 
@@ -626,7 +647,7 @@ async def a_dash_del(request):
         if u.get("dashboard") == did:
             u["dashboard"] = None
     Store.save()
-    log(CFG["owner"](request), f"removed dashboard {d['name']}")
+    log(actor(request), f"removed dashboard {d['name']}")
     return jresp({"ok": True})
 
 
@@ -647,6 +668,17 @@ def add_admin_routes(r):
     r.add_post("/api/household/dashboards", a_dash_set)
     r.add_post("/api/household/dashboards/{did}", a_dash_set)
     r.add_delete("/api/household/dashboards/{did}", a_dash_del)
+
+
+def add_support_routes(r, wrap):
+    """The same people management for support (the agent's support API, under /v1). `wrap` checks the owner's
+    option and records who did it. Support gets no preview, no dashboards editor and no activity log."""
+    r.add_get("/v1/household", wrap(s_get))
+    r.add_post("/v1/household/people", wrap(a_user_add))
+    r.add_post("/v1/household/people/{uid}", wrap(a_user_set))
+    r.add_post("/v1/household/people/{uid}/secret", wrap(a_user_secret))
+    r.add_post("/v1/household/people/{uid}/signout", wrap(a_user_signout))
+    r.add_delete("/v1/household/people/{uid}", wrap(a_user_del))
 
 
 # --------------------------------------------------------------- home app (LAN :8100, NetBird https :8443)

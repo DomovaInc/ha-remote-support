@@ -53,8 +53,9 @@ OPTIONS = json.loads((DATA / "options.json").read_text())
 STATE_FILE = DATA / "state.json"
 AUDIT_FILE = DATA / "audit.log"
 AGREEMENT_FILE = HERE / "agreement.md"
-AGENT_VERSION = "0.2.0"
-AGREEMENT_VERSION = "5"  # 2: Marketplace updates, 3: removing add-ons and integrations, 4: waiting mode, 5: phone access
+AGENT_VERSION = "0.3.0"
+AGREEMENT_VERSION = "6"  # 2: Marketplace updates, 3: removing add-ons and integrations, 4: waiting mode, 5: phone access,
+# 6: support manages household people
 IFACE = os.environ.get("RS_IFACE", "wt0")
 SUPPORT_PORT = 8765
 # Phone access: the owner's phones (NetBird app) reach Home Assistant through this add-on. A plain TCP
@@ -651,6 +652,26 @@ def need(perm):
         raise fail(403, f"the owner turned off '{perm}' in the add-on options")
 
 
+STAFF_RE = re.compile(r"^[\w.@+-]{1,80}$")
+
+
+def household_support(handler):
+    """Support's side of the household app: the owner's option, the staff name in the log, a notification."""
+    async def h(request):
+        need("household")
+        if not HOUSEHOLD:
+            raise fail(403, "the household app is turned off on this box")
+        staff = request.headers.get("X-Support-Staff", "")
+        request["hh_actor"] = f"support ({staff})" if STAFF_RE.match(staff) else "support"
+        resp = await handler(request)
+        if request.method != "GET":
+            last = household.read_log(1)
+            if last:
+                bg(HA.notify(f"Household: {last[0]['who']} {last[0]['action']}."))
+        return resp
+    return h
+
+
 def check_integration(domain):
     if (domain or "").lower() in BLOCKED:
         raise fail(403, f"integration '{domain}' is blocked on this box")
@@ -773,7 +794,7 @@ async def h_status(request):
         "machine": info.get("machine"),
         "resolution": pick(res, "unsupported", "unhealthy", "issues", "suggestions", "error"),
         "permissions": {p: bool(OPTIONS.get(f"allow_{p}")) for p in
-                        ("updates", "integration_setup", "logs", "restart", "marketplace")},
+                        ("updates", "integration_setup", "logs", "restart", "marketplace", "household")},
         "installable_addons": sorted(INSTALLABLE),
         "blocked_integrations": sorted(BLOCKED),
         "management_url": management_url(),
@@ -1371,6 +1392,7 @@ def make_support_app():
     r.add_post("/v1/resolution/{uuid}", h_resolution_apply)
     r.add_post("/v1/phone/csr", h_phone_csr)
     r.add_post("/v1/phone/cert", h_phone_cert)
+    household.add_support_routes(r, household_support)
     return app
 
 
@@ -1408,7 +1430,7 @@ async def p_state(request):
         "household": HOUSEHOLD,
         "link": await Link.status(),
         "permissions": {p: bool(OPTIONS.get(f"allow_{p}")) for p in
-                        ("updates", "integration_setup", "logs", "restart", "marketplace")},
+                        ("updates", "integration_setup", "logs", "restart", "marketplace", "household")},
         "blocked_integrations": sorted(BLOCKED),
         "installable_addons": sorted(INSTALLABLE),
         "audit": read_audit(),

@@ -16,7 +16,8 @@ reach your Home Assistant dashboard or anything else on your network.
 
 Support **can** install OS, Core, Supervisor, add-on and device firmware
 updates (a backup is taken first), take backups, add and reload integrations,
-see which devices are offline (names only), read masked logs, and restart.
+see which devices are offline (names only), read masked logs, restart, and
+manage the people in your household app (names and settings only).
 
 Support **cannot** view cameras, alarms, locks, alerts, notifications,
 locations or sensor readings. It cannot download backups or touch the camera
@@ -31,6 +32,7 @@ and alarm integrations listed under *blocked integrations*.
 | `allow_logs` | Logs, with passwords, tokens and e-mail addresses masked |
 | `allow_restart` | Restart Home Assistant, reboot the box |
 | `allow_marketplace` | Install and update Marketplace (community, formerly HACS) items. On by default, as the agreement says (accepting the agreement also accepts the Marketplace warning for support). Community code is not reviewed by Home Assistant |
+| `allow_household` | Add, change, turn off and remove people in the household app and set their PIN or password. Support sees names and settings only, never device states or activity |
 | `phone_access` | On by default. Your own phones, joined to your provider's NetBird network with the phone code they give you, open Home Assistant at `https://<name>` (for example `https://akta.home.domova.ca`). This add-on keeps the certificate for that name (its private key is made here and never leaves the box) and passes the connection on to Home Assistant, whose own login applies. Only your phones can reach it; support does not get this access |
 | `household` | On by default. The household app, see below |
 | `installable_addons` | Add-ons support may install or restart |
@@ -56,7 +58,9 @@ household app instead, which allows only what you chose for each person.
   PIN or password does the same. Five wrong tries lock the person for a while.
 - **Dashboards:** everyone gets an automatic one with a section per room. Custom dashboards (your own
   views and cards per person) are coming. A card for a device the person may not use is never shown.
-- Every action is listed under **Activity** on the Household page. Support never sees any of this.
+- Every action is listed under **Activity** on the Household page, with who did it. With `allow_household` on,
+  your support provider can manage people for you (names and settings only); each change also shows up as a
+  notification. Support never sees device states, previews or the activity list.
 
 To keep the app off your home network, clear port 8100 in this add-on's **Network** tab.
 
