@@ -1,0 +1,213 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#0b72c4">
+<title>Home</title>
+<style>
+  :root { --bg:#f3f5f8; --card:#fff; --ink:#1b1f24; --muted:#66707b; --line:#e1e5ea; --accent:#0b72c4; --on:#ffb300;
+          --onbg:#fff6dd; --bad:#c62828; --ok:#1a7f37; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#0f1215; --card:#1a1e23; --ink:#e8eaed; --muted:#98a2ad; --line:#2a3038; --accent:#4aa3ef; --on:#ffc940;
+            --onbg:#2e2614; --bad:#f85149; --ok:#3fb950; } }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent }
+  body { margin:0; font:16px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background:var(--bg); color:var(--ink);
+         padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left) }
+  main { max-width:1100px; margin:0 auto; padding:18px 14px 40px }
+  header { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:14px }
+  h1 { font-size:24px; margin:0 } h2 { font-size:15px; color:var(--muted); text-transform:uppercase; letter-spacing:.05em; margin:22px 0 10px }
+  button { font:inherit; border:1px solid var(--line); background:var(--card); color:var(--ink); border-radius:12px; padding:8px 14px; cursor:pointer; font-weight:600 }
+  button:disabled { opacity:.5 }
+  .muted { color:var(--muted) } .bad { color:var(--bad) }
+  .people { display:grid; grid-template-columns:repeat(auto-fill, minmax(140px, 1fr)); gap:14px; margin-top:20px }
+  .person { aspect-ratio:1; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:10px; border-radius:20px; font-size:18px }
+  .avatar { width:64px; height:64px; border-radius:50%; display:grid; place-items:center; font-size:28px; font-weight:700; color:#fff }
+  .login { max-width:340px; margin:30px auto; text-align:center }
+  .dots { display:flex; justify-content:center; gap:14px; margin:18px 0 }
+  .dots i { width:16px; height:16px; border-radius:50%; border:2px solid var(--muted) }
+  .dots i.f { background:var(--ink); border-color:var(--ink) }
+  .pad { display:grid; grid-template-columns:repeat(3, 1fr); gap:12px }
+  .pad button { font-size:26px; padding:16px 0; border-radius:50% / 40%; aspect-ratio:1.3 }
+  input[type=password] { font:inherit; font-size:18px; width:100%; padding:12px; border-radius:12px; border:1px solid var(--line); background:var(--card); color:var(--ink); margin:14px 0 }
+  .go { width:100%; background:var(--accent); color:#fff; border-color:var(--accent); padding:12px }
+  .tabs { display:flex; gap:8px; overflow:auto; margin-bottom:4px }
+  .tabs button.sel { background:var(--accent); border-color:var(--accent); color:#fff }
+  .grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(160px, 1fr)); gap:12px }
+  .tile { background:var(--card); border:1px solid var(--line); border-radius:18px; padding:14px; min-height:112px; display:flex; flex-direction:column; justify-content:space-between; gap:8px; text-align:left; font-weight:400; user-select:none }
+  .tile.tap { cursor:pointer }
+  .tile.on { background:var(--onbg); border-color:var(--on) }
+  .tile.na { opacity:.45 }
+  .tile .ic { font-size:26px; line-height:1 }
+  .tile .nm { font-weight:600; overflow:hidden; text-overflow:ellipsis; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical }
+  .tile .st { color:var(--muted); font-size:14px }
+  .tile .big { font-size:26px; font-weight:600 }
+  .tile .ctl { display:flex; gap:6px; flex-wrap:wrap }
+  .tile .ctl button { padding:6px 10px; border-radius:10px; flex:1; min-width:40px }
+  .tile input[type=range] { width:100%; accent-color:var(--on) }
+  .toast { position:fixed; left:50%; bottom:24px; transform:translateX(-50%); background:var(--ink); color:var(--bg); padding:10px 16px; border-radius:12px; font-weight:600; display:none }
+  .offline { background:var(--onbg); border:1px solid var(--on); border-radius:12px; padding:8px 12px; margin-bottom:12px }
+</style>
+</head>
+<body>
+<main id="app"></main>
+<div class="toast" id="toast"></div>
+<script>
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const COLORS = ["#e5533d", "#2f80ed", "#27ae60", "#9b51e0", "#f2994a", "#00a3a3", "#eb5757", "#5b6cff"];
+const color = (s) => COLORS[[...s].reduce((a, c) => a + c.charCodeAt(0), 0) % COLORS.length];
+async function api(path, body) {
+  const r = await fetch(path, body === undefined ? {} : {method: "POST", headers: {"Content-Type": "application/json", "X-Requested-With": "domova"}, body: JSON.stringify(body)});
+  const d = await r.json().catch(() => ({}));
+  if (r.status === 401 && path !== "api/login") { start(); throw new Error("Please sign in again."); }
+  if (!r.ok) throw new Error(d.error || `Error ${r.status}`);
+  return d;
+}
+function toast(msg) { const t = $("#toast"); t.textContent = msg; t.style.display = "block"; clearTimeout(t._h); t._h = setTimeout(() => (t.style.display = "none"), 2600); }
+
+// ---------- sign-in
+async function start() {
+  stopEvents();
+  try { const me = await (await fetch("api/me")).json(); if (me.name) return dashboard(me); } catch {}
+  let people = [];
+  try { people = await api("api/people"); } catch (e) { $("#app").innerHTML = `<p class="bad">${esc(e.message)}</p>`; return; }
+  $("#app").innerHTML = `<header><h1>Who's this?</h1></header>
+    ${people.length ? `<div class="people">${people.map((p) => `<button class="person" data-id="${p.id}">
+      <span class="avatar" style="background:${color(p.name)}">${esc(p.name[0].toUpperCase())}</span>${esc(p.name)}</button>`).join("")}</div>`
+    : `<p class="muted">Nobody is set up yet. A parent adds people under Remote Support → Household in Home Assistant.</p>`}`;
+  for (const b of document.querySelectorAll(".person")) b.onclick = () => signIn(people.find((p) => p.id === b.dataset.id));
+}
+
+function signIn(p) {
+  const pin = p.kind === "pin";
+  let code = "";
+  $("#app").innerHTML = `<div class="login"><span class="avatar" style="background:${color(p.name)};margin:0 auto">${esc(p.name[0].toUpperCase())}</span>
+    <h1 style="margin-top:10px">Hi ${esc(p.name)}</h1>
+    ${pin ? `<div class="dots" id="dots"></div><div class="pad">${[1,2,3,4,5,6,7,8,9].map((n) => `<button data-n="${n}">${n}</button>`).join("")}
+      <button data-n="back" aria-label="Delete">⌫</button><button data-n="0">0</button><button data-n="ok" aria-label="Go">→</button></div>`
+      : `<form id="pw"><input type="password" id="pass" autocomplete="current-password" placeholder="Password" autofocus><button class="go">Sign in</button></form>`}
+    <p class="bad" id="err"></p><button id="other">Not ${esc(p.name)}?</button></div>`;
+  $("#other").onclick = start;
+  const send = async (secret) => {
+    try { await api("api/login", {id: p.id, secret}); start(); }
+    catch (e) { $("#err").textContent = e.message; code = ""; if (pin) dots(); else $("#pass").value = ""; }
+  };
+  if (!pin) { $("#pw").onsubmit = (ev) => { ev.preventDefault(); send($("#pass").value); }; return; }
+  const dots = () => ($("#dots").innerHTML = Array.from({length: Math.max(4, code.length)}, (_, i) => `<i class="${i < code.length ? "f" : ""}"></i>`).join(""));
+  dots();
+  const press = (n) => {
+    if (n === "back") code = code.slice(0, -1);
+    else if (n === "ok") { if (code.length >= 4) send(code); return; }
+    else if (code.length < 6) code += n;
+    $("#err").textContent = ""; dots();
+  };
+  for (const b of document.querySelectorAll(".pad button")) b.onclick = () => press(b.dataset.n);
+  document.onkeydown = (ev) => { if (/^\d$/.test(ev.key)) press(ev.key); else if (ev.key === "Backspace") press("back"); else if (ev.key === "Enter") press("ok"); };
+}
+
+// ---------- dashboard
+let D = null, view = 0, cards = {}, es = null, me = null;
+const ICONS = {light: "💡", switch: "🔌", input_boolean: "🔘", fan: "🌀", cover: "🪟", media_player: "📺", scene: "✨", climate: "🌡️",
+  lock: "🔒", button: "⏺️", vacuum: "🧹", sensor: "📈", binary_sensor: "🚪", weather: "⛅"};
+const TOGGLE = new Set(["light", "switch", "input_boolean", "fan"]);
+
+async function dashboard(who) {
+  document.onkeydown = null;
+  me = who;
+  try { D = await api("api/dashboard"); } catch (e) { return; }
+  cards = {};
+  for (const v of D.views) for (const s of v.sections) for (const c of s.cards) cards[c.entity_id] = c;
+  if (view >= D.views.length) view = 0;
+  draw();
+  startEvents();
+}
+
+function draw() {
+  const v = D.views[view];
+  $("#app").innerHTML = `<header><h1>${esc(me.name)}</h1><button id="out">Switch person</button></header>
+    ${me.connected === false ? `<div class="offline">Home Assistant is restarting… it comes back by itself.</div>` : ""}
+    ${D.views.length > 1 ? `<div class="tabs">${D.views.map((x, i) => `<button data-v="${i}" class="${i === view ? "sel" : ""}">${esc(x.title)}</button>`).join("")}</div>` : ""}
+    ${v ? v.sections.map((s) => `<h2>${esc(s.title)}</h2><div class="grid">${s.cards.map((c) => `<div id="t-${esc(c.entity_id)}"></div>`).join("")}</div>`).join("")
+      : `<p class="muted" style="margin-top:30px">Nothing here yet. Ask a parent to give you a room.</p>`}`;
+  $("#out").onclick = async () => { await api("api/logout", {}); start(); };
+  for (const b of document.querySelectorAll("[data-v]")) b.onclick = () => { view = +b.dataset.v; draw(); };
+  if (v) for (const s of v.sections) for (const c of s.cards) tile(cards[c.entity_id] || c);
+}
+
+const can = (c, s) => c.actions.includes(s);
+function stateText(c) {
+  const a = c.attr, st = c.state;
+  if (st === "unavailable" || st === "unknown") return "Not responding";
+  if (c.domain === "light" && st === "on" && a.brightness != null) return `On · ${Math.round(a.brightness / 2.55)}%`;
+  if (c.domain === "fan" && st === "on" && a.percentage != null) return `On · ${a.percentage}%`;
+  if (c.domain === "cover") return a.current_position != null ? `${st} · ${a.current_position}%` : st;
+  if (c.domain === "media_player") return [a.media_title, a.media_artist].filter(Boolean).join(" · ") || st;
+  if (c.domain === "climate") return `${a.current_temperature ?? "–"}° now · ${st}`;
+  if (c.domain === "binary_sensor") return st === "on" ? ({door: "Open", window: "Open", motion: "Motion", occupancy: "Someone there"}[a.device_class] || "On")
+    : ({door: "Closed", window: "Closed", motion: "Clear", occupancy: "Clear"}[a.device_class] || "Off");
+  if (c.domain === "scene" || c.domain === "button") return "Tap to run";
+  return st;
+}
+
+function tile(c) {
+  const el = document.getElementById("t-" + c.entity_id);
+  if (!el) return;
+  const on = ["on", "open", "playing", "unlocked", "heat", "cool", "heat_cool", "auto", "cleaning"].includes(c.state);
+  const na = c.state === "unavailable" || c.state === "unknown";
+  const tap = !na && ((TOGGLE.has(c.domain) && can(c, "toggle")) || (c.domain === "scene" && can(c, "turn_on")) || (c.domain === "button" && can(c, "press")));
+  let body = "";
+  const a = c.attr;
+  if (c.domain === "sensor") body = `<div class="big">${esc(c.state)}<span class="st"> ${esc(a.unit_of_measurement || "")}</span></div>`;
+  if (c.domain === "light" && c.state === "on" && can(c, "turn_on") && a.brightness != null)
+    body = `<input type="range" min="1" max="100" value="${Math.round(a.brightness / 2.55)}" data-s="light.turn_on.brightness_pct">`;
+  if (c.domain === "fan" && c.state === "on" && can(c, "set_percentage") && a.percentage != null)
+    body = `<input type="range" min="0" max="100" step="10" value="${a.percentage}" data-s="fan.set_percentage.percentage">`;
+  if (c.domain === "cover" && c.actions.length) body = `<div class="ctl"><button data-c="open_cover">▲</button><button data-c="stop_cover">■</button><button data-c="close_cover">▼</button></div>`;
+  if (c.domain === "media_player" && c.actions.length && !na) body = `<div class="ctl"><button data-c="media_previous_track">⏮</button>
+    <button data-c="media_play_pause">${c.state === "playing" ? "⏸" : "▶"}</button><button data-c="media_next_track">⏭</button></div>
+    ${a.volume_level != null ? `<input type="range" min="0" max="100" value="${Math.round(a.volume_level * 100)}" data-s="media_player.volume_set.volume_level">` : ""}`;
+  if (c.domain === "climate" && can(c, "set_temperature") && a.temperature != null)
+    body = `<div class="ctl"><button data-t="-1">−</button><span class="big" style="flex:1;text-align:center">${a.temperature}°</span><button data-t="1">+</button></div>`;
+  if (c.domain === "lock" && c.actions.length) body = `<div class="ctl"><button data-c="${c.state === "locked" ? "unlock" : "lock"}">${c.state === "locked" ? "Unlock" : "Lock"}</button></div>`;
+  if (c.domain === "vacuum" && c.actions.length) body = `<div class="ctl"><button data-c="start">Start</button><button data-c="return_to_base">Dock</button></div>`;
+  el.outerHTML = `<div id="t-${esc(c.entity_id)}" class="tile${tap ? " tap" : ""}${on ? " on" : ""}${na ? " na" : ""}">
+    <div class="ic">${ICONS[c.domain] || "•"}</div><div><div class="nm">${esc(c.name)}</div><div class="st">${esc(stateText(c))}</div></div>${body}</div>`;
+  const t = document.getElementById("t-" + c.entity_id);
+  if (tap) t.onclick = (ev) => { if (ev.target.closest("input,button")) return;
+    call(c, c.domain === "scene" ? "turn_on" : c.domain === "button" ? "press" : "toggle"); };
+  for (const b of t.querySelectorAll("[data-c]")) b.onclick = () => {
+    if (b.dataset.c === "unlock" && !confirm(`Unlock ${c.name}?`)) return;
+    call(c, b.dataset.c); };
+  for (const b of t.querySelectorAll("[data-t]")) b.onclick = () => {
+    const step = a.target_temp_step || 0.5, v = Math.min(a.max_temp ?? 35, Math.max(a.min_temp ?? 5, a.temperature + step * +b.dataset.t));
+    call(c, "set_temperature", {temperature: Math.round(v * 10) / 10}); };
+  for (const r of t.querySelectorAll("[data-s]")) r.onchange = () => {
+    const [, service, field] = r.dataset.s.split(".");
+    call(c, service, {[field]: field === "volume_level" ? +r.value / 100 : +r.value}); };
+}
+
+async function call(c, service, data) {
+  try { await api("api/call", {entity_id: c.entity_id, service, data: data || {}}); }
+  catch (e) { toast(e.message); }
+}
+
+function startEvents() {
+  stopEvents();
+  es = new EventSource("api/events");
+  es.onmessage = (ev) => {
+    const m = JSON.parse(ev.data);
+    if (!m.card) { delete cards[m.entity_id]; const el = document.getElementById("t-" + m.entity_id); if (el) el.remove(); return; }
+    cards[m.entity_id] = m.card; tile(m.card);
+  };
+  es.addEventListener("reload", () => { stopEvents(); start(); });
+  es.onerror = () => { stopEvents(); setTimeout(start, 4000); };
+}
+function stopEvents() { if (es) { es.close(); es = null; } }
+document.addEventListener("visibilitychange", () => { if (!document.hidden && !es && me) start(); });
+start();
+</script>
+</body>
+</html>

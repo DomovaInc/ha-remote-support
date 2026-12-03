@@ -1,5 +1,5 @@
 name: Remote Support
-version: "0.1.22"
+version: "0.2.0"
 slug: remote_support
 url: https://github.com/DomovaInc/ha-remote-support
 description: >-
@@ -24,6 +24,12 @@ panel_title: Remote Support
 # so a supporter reaching it reaches only this add-on.
 privileged: [NET_ADMIN]
 devices: [/dev/net/tun]
+# Household app (adults and kids sign in, see only their rooms): http on the LAN. Clear the port in the
+# Network tab to keep it off the LAN; with phone access it is also at https://<name>:8443 over NetBird.
+ports:
+  8100/tcp: 8100
+ports_description:
+  8100/tcp: Household app (LAN)
 options:
   enrollment_code: ""
   allow_updates: true
@@ -32,6 +38,7 @@ options:
   allow_restart: true
   allow_marketplace: true
   phone_access: true
+  household: true
   installable_addons:
     - 5c53de3b_esphome
     - core_mosquitto
@@ -60,5 +67,6 @@ schema:
   allow_restart: bool
   allow_marketplace: bool
   phone_access: bool
+  household: bool
   installable_addons: [str]
   blocked_integrations: [str]

@@ -28,6 +28,8 @@ from pathlib import Path
 
 from aiohttp import ClientError, ClientSession, ClientTimeout, web
 
+import household
+
 SUP = os.environ.get("RS_SUPERVISOR", "http://supervisor")
 def _token():
     """SUPERVISOR_TOKEN from the environment, or from s6's saved container environment."""
@@ -51,13 +53,14 @@ OPTIONS = json.loads((DATA / "options.json").read_text())
 STATE_FILE = DATA / "state.json"
 AUDIT_FILE = DATA / "audit.log"
 AGREEMENT_FILE = HERE / "agreement.md"
-AGENT_VERSION = "0.1.22"
+AGENT_VERSION = "0.2.0"
 AGREEMENT_VERSION = "5"  # 2: Marketplace updates, 3: removing add-ons and integrations, 4: waiting mode, 5: phone access
 IFACE = os.environ.get("RS_IFACE", "wt0")
 SUPPORT_PORT = 8765
 # Phone access: the owner's phones (NetBird app) reach Home Assistant through this add-on. A plain TCP
 # relay on the NetBird address only, so Home Assistant's own HTTPS and login stay end to end.
 PHONE = bool(OPTIONS.get("phone_access"))
+HOUSEHOLD = bool(OPTIONS.get("household", True))  # the family's own sign-ins (household.py)
 HA_HOST = os.environ.get("RS_HA_HOST", "homeassistant")
 HA_PORT = int(os.environ.get("RS_HA_PORT", "8123"))
 PHONE_PORT = int(os.environ.get("RS_PHONE_PORT", str(HA_PORT)))
@@ -387,6 +390,7 @@ class Link:
             if not cls.wanted():
                 await cls.stop_site()
                 await cls.stop_phone()
+                await cls.stop_tls()
                 await cls.run("netbird", "down", timeout=30)
                 return
             target = management_url()
@@ -450,6 +454,8 @@ class Link:
             ctx.load_cert_chain(cert, key)
             cls.tls_server = await asyncio.start_server(relay_to_ha_tls, ip, PHONE_TLS_PORT, ssl=ctx)
             cls.tls_ip = ip
+            if HOUSEHOLD:
+                await household.Server.start_tls(ip, ctx)
             print(f"phone https on {ip}:{PHONE_TLS_PORT} ({phone_name()}) -> {HA_HOST}:{HA_PORT}"
                   f"{' (TLS)' if cls.ha_ssl else ''}")
         except (OSError, ssl.SSLError) as e:
@@ -472,6 +478,7 @@ class Link:
         if cls.tls_server:
             cls.tls_server.close()
             cls.tls_server, cls.tls_ip = None, None
+        await household.Server.stop_tls()
 
     @classmethod
     async def stop_site(cls):
@@ -561,6 +568,11 @@ def cert_info(path):
     names = [v for k, v in d.get("subjectAltName", ()) if k == "DNS"]
     return {"names": names, "expires": datetime.fromtimestamp(ssl.cert_time_to_seconds(d["notAfter"])).astimezone()
             .isoformat(timespec="seconds")}
+
+
+def phone_url():
+    """https://<name> while phone https is serving, else None."""
+    return f"https://{phone_name()}" if PHONE and Link.tls_server and phone_name() else None
 
 
 def phone_status():
@@ -1393,6 +1405,7 @@ async def p_state(request):
         "active": STATE.enabled and Link.support_site is not None,
         "phone_access": PHONE and Link.phone_server is not None,
         "phone": phone_status(),
+        "household": HOUSEHOLD,
         "link": await Link.status(),
         "permissions": {p: bool(OPTIONS.get(f"allow_{p}")) for p in
                         ("updates", "integration_setup", "logs", "restart", "marketplace")},
@@ -1455,6 +1468,8 @@ async def sidebar(show):
 
 async def on_startup(app):
     HA.http = ClientSession()
+    if HOUSEHOLD:
+        await household.Server.start()
     if ENROLL is not None and not STATE.agreed and not STATE.paused:
         bg(sidebar(True))
     # Agreement waiting (fresh install, or the text changed since the owner accepted): one notification that
@@ -1470,6 +1485,7 @@ async def on_startup(app):
 async def on_cleanup(app):
     await Link.stop_site()
     await Link.stop_tls()
+    await household.Server.stop()
     await HA.http.close()
 
 
@@ -1480,6 +1496,9 @@ def main():
     app.router.add_post("/api/accept", p_accept)
     app.router.add_post("/api/pause", p_pause)
     app.router.add_post("/api/withdraw", p_withdraw)
+    if HOUSEHOLD:
+        household.configure(SUP, TOKEN, DATA, HERE, now, owner, lambda: Link.link_ip, phone_url)
+        household.add_admin_routes(app.router)
     app.on_startup.append(on_startup)
     app.on_cleanup.append(on_cleanup)
     if OPTIONS.get("enrollment_code") and ENROLL is None:

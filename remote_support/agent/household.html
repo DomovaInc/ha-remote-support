@@ -1,0 +1,219 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Household</title>
+<style>
+  :root { --bg:#f5f6f8; --card:#fff; --ink:#1f2328; --muted:#5f6670; --line:#e2e5ea; --accent:#0b72c4;
+          --ok:#1a7f37; --warn:#9a6700; --bad:#c62828; --soft:#eef4fb; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#111418; --card:#1b1f24; --ink:#e6e8eb; --muted:#9aa3ad; --line:#2c323a; --accent:#4aa3ef;
+            --ok:#3fb950; --warn:#d29922; --bad:#f85149; --soft:#1d2733; } }
+  * { box-sizing:border-box }
+  body { margin:0; font:15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background:var(--bg); color:var(--ink) }
+  main { max-width:900px; margin:0 auto; padding:24px 16px 48px }
+  h1 { font-size:22px; margin:0 } h2 { font-size:17px; margin:0 0 12px } h3 { font-size:15px; margin:16px 0 6px }
+  .sub { color:var(--muted); margin:4px 0 20px }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:18px 20px; margin-bottom:16px }
+  .row { display:flex; gap:10px; align-items:center; flex-wrap:wrap }
+  .between { justify-content:space-between }
+  .pill { display:inline-block; padding:1px 9px; border-radius:999px; font-size:12px; font-weight:600; border:1px solid currentColor }
+  .ok { color:var(--ok) } .warn { color:var(--warn) } .bad { color:var(--bad) } .muted { color:var(--muted) }
+  button, .btn { font:inherit; font-weight:600; border-radius:8px; padding:7px 14px; border:1px solid var(--line); background:var(--card); color:var(--ink); cursor:pointer; text-decoration:none; display:inline-block }
+  button.primary { background:var(--accent); border-color:var(--accent); color:#fff }
+  button.small { padding:4px 10px; font-size:13px }
+  button.danger { color:var(--bad) }
+  button:disabled { opacity:.5; cursor:default }
+  table { width:100%; border-collapse:collapse; font-size:14px }
+  th, td { text-align:left; padding:8px; border-bottom:1px solid var(--line); vertical-align:top }
+  th { color:var(--muted); font-weight:600 }
+  td.when { white-space:nowrap; color:var(--muted); font-variant-numeric:tabular-nums }
+  .note { color:var(--muted); font-size:13px; margin-top:8px }
+  label { display:block; font-weight:600; margin:12px 0 4px }
+  input[type=text], input[type=password], input[type=date], input[type=search], select {
+    font:inherit; padding:7px 10px; border:1px solid var(--line); border-radius:8px; background:var(--bg); color:var(--ink); width:100%; max-width:360px }
+  .checks { display:grid; grid-template-columns:repeat(auto-fill, minmax(200px, 1fr)); gap:4px 14px }
+  .checks label { font-weight:400; margin:0; display:flex; gap:8px; align-items:center }
+  .seg { display:inline-flex; border:1px solid var(--line); border-radius:8px; overflow:hidden }
+  .seg label { margin:0; font-weight:600; padding:6px 14px; cursor:pointer }
+  .seg input { display:none }
+  .seg input:checked + span { color:var(--accent) }
+  .seg label:has(input:checked) { background:var(--soft) }
+  .ents { max-height:280px; overflow:auto; border:1px solid var(--line); border-radius:8px; margin-top:6px }
+  .ents div { display:flex; justify-content:space-between; gap:8px; align-items:center; padding:4px 10px; border-bottom:1px solid var(--line) }
+  .ents select { width:auto }
+  .ents small { color:var(--muted) }
+  .chips span { display:inline-block; border:1px solid var(--line); border-radius:6px; padding:0 6px; margin:1px; font-size:12px }
+  .preview section { margin-bottom:8px }
+  a { color:var(--accent) }
+  code { background:var(--soft); padding:1px 6px; border-radius:6px }
+</style>
+</head>
+<body>
+<main>
+  <div class="row between"><h1>Household</h1><a class="btn" href="./">← Remote Support</a></div>
+  <p class="sub">Your family's own sign-ins. Adults use a password, kids a PIN. Each person sees and controls only
+    the rooms and kinds of devices you pick. They get no Home Assistant account, and support never sees any of this.</p>
+  <div id="app"><div class="card muted">Loading…</div></div>
+</main>
+<script>
+const $ = (s, el = document) => el.querySelector(s);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+async function api(path, body, method) {
+  const r = await fetch(path, body === undefined && !method ? {} : {method: method || "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body ?? {})});
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(d.error || r.status);
+  return d;
+}
+async function busy(btn, fn) {
+  const t = btn.textContent; btn.disabled = true; btn.textContent = "…";
+  try { await fn(); } catch (e) { alert(e.message); } finally { btn.disabled = false; btn.textContent = t; }
+}
+let S = null, edit = null, preview = null;
+
+function areaName(id) { return id === "*" ? "All rooms" : (S.areas.find((a) => a.id === id) || {name: id}).name; }
+function status(p) {
+  if (p.disabled) return `<span class="pill muted">Off</span>`;
+  if (!p.active) return `<span class="pill muted">Expired</span>`;
+  if (p.locked) return `<span class="pill bad">Locked (wrong tries)</span>`;
+  return `<span class="pill ok">Active</span>`;
+}
+
+function render() {
+  if (edit) return renderEdit();
+  let h = "";
+  if (!S.connected) h += `<div class="card warn">Not connected to Home Assistant yet; rooms and devices show up once it is.</div>`;
+  const u = S.urls;
+  h += `<div class="card"><h2>Open the household app</h2>
+    ${u.lan ? `<p>At home: <a href="${esc(u.lan)}" target="_blank" rel="noopener"><code>${esc(u.lan)}</code></a></p>` : `<p class="muted">Not on the home network (port cleared in the add-on's Network tab).</p>`}
+    ${u.remote ? `<p>Away, on phones with the NetBird app: <a href="${esc(u.remote)}" target="_blank" rel="noopener"><code>${esc(u.remote)}</code></a></p>` : `<p class="muted">Away from home: available once phone access is set up.</p>`}
+    <p class="note">On a phone or tablet, open it and use "Add to Home Screen". Kids stay signed in on their own device.</p></div>`;
+  h += `<div class="card"><div class="row between"><h2 style="margin:0">People</h2><button class="primary" id="add">Add person</button></div>
+    ${S.people.length ? `<table style="margin-top:10px"><thead><tr><th>Name</th><th>Rooms</th><th>Status</th><th></th></tr></thead><tbody>
+    ${S.people.map((p) => `<tr><td><strong>${esc(p.name)}</strong><br><span class="muted">${p.role === "kid" ? "Kid · PIN" : "Adult · password"}${p.expires ? ` · until ${esc(p.expires)}` : ""}</span></td>
+      <td class="chips">${p.areas.map((a) => `<span>${esc(areaName(a))}</span>`).join("") || '<span class="muted">none yet</span>'}</td>
+      <td>${status(p)}<br><span class="muted">${p.sessions} device${p.sessions === 1 ? "" : "s"} signed in</span></td>
+      <td><div class="row" style="justify-content:flex-end">
+        <button class="small" data-act="edit" data-id="${p.id}">Edit</button>
+        <button class="small" data-act="preview" data-id="${p.id}">Preview</button>
+        <button class="small" data-act="secret" data-id="${p.id}">New ${p.kind === "pin" ? "PIN" : "password"}</button>
+        <button class="small" data-act="signout" data-id="${p.id}">Sign out</button>
+        <button class="small" data-act="toggle" data-id="${p.id}">${p.disabled ? "Turn on" : "Turn off"}</button>
+        <button class="small danger" data-act="del" data-id="${p.id}">Remove</button></div></td></tr>
+      ${preview && preview.id === p.id ? `<tr><td colspan="4" class="preview">${previewHtml(preview.d)}</td></tr>` : ""}`).join("")}
+    </tbody></table>` : `<p class="muted">Nobody yet. Add the adults and kids who live here.</p>`}</div>`;
+  h += `<div class="card"><h2>Dashboards</h2>
+    <p>Everyone gets an <strong>automatic dashboard</strong>: their rooms, with the devices they may use. Custom dashboards
+    (your own views and cards per person) are coming; ${S.dashboards.length ? `${S.dashboards.length} saved.` : "none saved yet."}</p>
+    ${S.dashboards.map((d) => `<div class="row between"><span>${esc(d.name)} <span class="muted">· ${d.views.length} view${d.views.length === 1 ? "" : "s"}</span></span>
+      <button class="small danger" data-dash="${d.id}">Remove</button></div>`).join("")}</div>`;
+  h += `<div class="card"><h2>Activity</h2>${S.log.length ? `<table><thead><tr><th>When</th><th>Who</th><th>What</th><th></th></tr></thead><tbody>
+    ${S.log.slice(0, 100).map((e) => `<tr><td class="when">${esc(e.at.replace("T", " ").slice(0, 16))}</td><td>${esc(e.who)}</td>
+      <td>${esc(e.action)}${e.entity ? ` <span class="muted">${esc(e.entity)}</span>` : ""}</td>
+      <td class="${e.result === "ok" ? "ok" : "bad"}">${e.result === "ok" ? "" : esc(e.result)}</td></tr>`).join("")}</tbody></table>`
+    : `<p class="muted">Nothing yet.</p>`}</div>`;
+  $("#app").innerHTML = h;
+  $("#add").onclick = () => { edit = {new: true, role: "kid", name: "", areas: [], domains: [...S.kid_default], allow: [], deny: [], expires: null, dashboard: null}; render(); };
+  for (const b of document.querySelectorAll("[data-act]")) b.onclick = () => act(b, b.dataset.act, S.people.find((p) => p.id === b.dataset.id));
+  for (const b of document.querySelectorAll("[data-dash]")) b.onclick = () => busy(b, async () => {
+    if (confirm("Remove this dashboard? People using it go back to the automatic one.")) { await api(`api/household/dashboards/${b.dataset.dash}`, undefined, "DELETE"); await load(); } });
+}
+
+function previewHtml(d) {
+  if (!d.views.length) return `<p class="muted">They see nothing yet: give them a room and a kind of device.</p>`;
+  return d.views.map((v) => v.sections.map((s) => `<section><strong>${esc(s.title)}</strong>:
+    ${s.cards.map((c) => `${esc(c.name)}${c.actions.length ? "" : ' <span class="muted">(view only)</span>'}`).join(", ")}</section>`).join("")).join("");
+}
+
+async function act(btn, a, p) {
+  if (a === "edit") { edit = JSON.parse(JSON.stringify(p)); render(); return; }
+  if (a === "preview") return busy(btn, async () => {
+    preview = preview && preview.id === p.id ? null : {id: p.id, d: await api(`api/household/people/${p.id}/preview`)}; render(); });
+  if (a === "secret") {
+    const kid = p.kind === "pin";
+    const v = prompt(kid ? `New PIN for ${p.name} (4 to 6 digits):` : `New password for ${p.name} (at least 8 characters):`);
+    if (!v) return;
+    return busy(btn, async () => { await api(`api/household/people/${p.id}/secret`, kid ? {pin: v} : {password: v}); await load(); alert(`Saved. ${p.name} signs in again on every device.`); });
+  }
+  if (a === "signout") return busy(btn, async () => { await api(`api/household/people/${p.id}/signout`); await load(); });
+  if (a === "toggle") return busy(btn, async () => { await api(`api/household/people/${p.id}`, {disabled: !p.disabled}); await load(); });
+  if (a === "del" && confirm(`Remove ${p.name}? They are signed out everywhere.`)) return busy(btn, async () => { await api(`api/household/people/${p.id}`, undefined, "DELETE"); await load(); });
+}
+
+function renderEdit() {
+  const e = edit, kid = e.role === "kid", all = e.areas.includes("*");
+  const roomChecks = S.areas.map((a) => `<label><input type="checkbox" name="area" value="${esc(a.id)}" ${all || e.areas.includes(a.id) ? "checked" : ""} ${all ? "disabled" : ""}> ${esc(a.name)}</label>`).join("");
+  const domChecks = S.domains.map((d) => {
+    const never = kid && d.kid_never;
+    return `<label title="${never ? "Never for kids" : ""}"><input type="checkbox" name="dom" value="${d.id}" ${!never && e.domains.includes(d.id) ? "checked" : ""} ${never ? "disabled" : ""}>
+      ${esc(d.label)}${never ? ' <span class="muted">(never for kids)</span>' : d.control ? "" : ' <span class="muted">(view)</span>'}</label>`; }).join("");
+  $("#app").innerHTML = `<div class="card"><h2>${e.new ? "Add a person" : `Edit ${esc(e.name)}`}</h2>
+    <label>Name</label><input type="text" id="name" value="${esc(e.name)}" maxlength="32" autocomplete="off">
+    ${e.new ? `<label>Who</label><div class="seg">
+        <label><input type="radio" name="role" value="adult" ${!kid ? "checked" : ""}><span>Adult</span></label>
+        <label><input type="radio" name="role" value="kid" ${kid ? "checked" : ""}><span>Kid</span></label></div>
+      <label>${kid ? "PIN (4 to 6 digits)" : "Password (at least 8 characters)"}</label>
+      <input type="${kid ? "text" : "password"}" id="secret" ${kid ? 'inputmode="numeric" maxlength="6" pattern="[0-9]*"' : ""} autocomplete="new-password">`
+      : `<p class="muted">${kid ? "Kid · signs in with a PIN" : "Adult · signs in with a password"}</p>`}
+    <h3>Rooms</h3>
+    <label style="font-weight:400" class="row"><input type="checkbox" id="allrooms" ${all ? "checked" : ""}> Every room${kid ? "" : " (usual for adults)"}</label>
+    <div class="checks">${roomChecks || '<span class="muted">No rooms (areas) in Home Assistant yet.</span>'}</div>
+    <h3>Kinds of devices</h3><div class="checks">${domChecks}</div>
+    <h3>Exceptions</h3>
+    <p class="note" style="margin-top:0">Allow a device outside their rooms (the hall light), or block one inside them (the gaming PC plug).</p>
+    <input type="search" id="q" placeholder="Search devices…">
+    <div class="ents" id="ents"></div>
+    <h3>Access ends</h3>
+    <input type="date" id="expires" value="${esc(e.expires || "")}"> <span class="note">Optional, for a babysitter or a guest.</span>
+    ${S.dashboards.length ? `<h3>Dashboard</h3><select id="dash"><option value="">Automatic (their rooms)</option>
+      ${S.dashboards.map((d) => `<option value="${d.id}" ${e.dashboard === d.id ? "selected" : ""}>${esc(d.name)}</option>`).join("")}</select>` : ""}
+    <div class="row" style="margin-top:18px"><button class="primary" id="save">Save</button><button id="cancel">Cancel</button></div></div>`;
+  const collect = () => {
+    e.name = $("#name").value.trim();
+    const sec = $("#secret"); if (sec) e.secret = sec.value;
+    e.areas = $("#allrooms").checked ? ["*"] : [...document.querySelectorAll("input[name=area]:checked")].map((x) => x.value);
+    e.domains = [...document.querySelectorAll("input[name=dom]:checked")].map((x) => x.value);
+    e.expires = $("#expires").value || null;
+    if ($("#dash")) e.dashboard = $("#dash").value || null;
+  };
+  for (const r of document.querySelectorAll("input[name=role]")) r.onchange = () => {
+    collect(); e.role = r.value;
+    e.domains = e.role === "kid" ? [...S.kid_default] : S.domains.map((d) => d.id);
+    if (e.role === "adult" && !e.areas.length) e.areas = ["*"];
+    renderEdit(); };
+  $("#allrooms").onchange = () => { collect(); renderEdit(); };
+  const ents = () => {
+    const q = $("#q").value.toLowerCase();
+    const list = S.entities.filter((x) => !(kid && S.domains.find((d) => d.id === x.domain)?.kid_never))
+      .filter((x) => !q || x.name.toLowerCase().includes(q) || x.entity_id.includes(q))
+      .sort((a, b) => (e.allow.includes(b.entity_id) || e.deny.includes(b.entity_id)) - (e.allow.includes(a.entity_id) || e.deny.includes(a.entity_id)));
+    $("#ents").innerHTML = list.slice(0, 200).map((x) => `<div><span>${esc(x.name)} <small>${esc(x.area ? areaName(x.area) : "no room")} · ${esc(x.entity_id)}</small></span>
+      <select data-e="${esc(x.entity_id)}"><option value="">As above</option>
+      <option value="allow" ${e.allow.includes(x.entity_id) ? "selected" : ""}>Allow</option>
+      <option value="deny" ${e.deny.includes(x.entity_id) ? "selected" : ""}>Block</option></select></div>`).join("") || `<div class="muted">No devices match.</div>`;
+    for (const s of document.querySelectorAll("#ents select")) s.onchange = () => {
+      const id = s.dataset.e; e.allow = e.allow.filter((x) => x !== id); e.deny = e.deny.filter((x) => x !== id);
+      if (s.value) e[s.value].push(id); };
+  };
+  $("#q").oninput = ents; ents();
+  $("#cancel").onclick = () => { edit = null; render(); };
+  $("#save").onclick = () => busy($("#save"), async () => {
+    collect();
+    const body = {name: e.name, areas: e.areas, domains: e.domains, allow: e.allow, deny: e.deny, expires: e.expires};
+    if ("dashboard" in e) body.dashboard = e.dashboard;
+    if (e.new) await api("api/household/people", {...body, role: e.role, [e.role === "kid" ? "pin" : "password"]: e.secret});
+    else await api(`api/household/people/${e.id}`, body);
+    edit = null; await load();
+  });
+}
+
+async function load() {
+  try { S = await api("api/household"); render(); }
+  catch (err) { $("#app").innerHTML = `<div class="card bad">Could not load: ${esc(err.message)}</div>`; }
+}
+load();
+setInterval(() => { if (!document.hidden && !edit) load(); }, 30000);
+</script>
+</body>
+</html>

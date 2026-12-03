@@ -41,7 +41,7 @@
 </head>
 <body>
 <main>
-  <div class="top"><button class="back" id="back" type="button" aria-label="Back">← Back</button><h1>Remote Support <small class="muted" id="ver"></small></h1></div>
+  <div class="top"><button class="back" id="back" type="button" aria-label="Back">← Back</button><h1>Remote Support <small class="muted" id="ver"></small></h1><a class="back" id="household" href="household" hidden style="margin-left:auto;text-decoration:none;color:var(--accent);border:1px solid var(--line);border-radius:8px">Household →</a></div>
   <p class="sub" id="provider">Lets your support provider maintain this box over a private link.</p>
   <div id="app"><div class="card muted">Loading…</div></div>
 </main>
@@ -73,6 +73,7 @@ let state;
 function render() {
   const s = state, a = s.agreement;
   if (s.agent) $("#ver").textContent = `v${s.agent}`;
+  $("#household").hidden = !s.household;
   if (s.provider) $("#provider").textContent = `Lets ${s.provider} maintain this box over a private link.`;
   let html = "";
   if (!s.enrolled) {

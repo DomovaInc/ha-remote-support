@@ -32,8 +32,33 @@ and alarm integrations listed under *blocked integrations*.
 | `allow_restart` | Restart Home Assistant, reboot the box |
 | `allow_marketplace` | Install and update Marketplace (community, formerly HACS) items. On by default, as the agreement says (accepting the agreement also accepts the Marketplace warning for support). Community code is not reviewed by Home Assistant |
 | `phone_access` | On by default. Your own phones, joined to your provider's NetBird network with the phone code they give you, open Home Assistant at `https://<name>` (for example `https://akta.home.domova.ca`). This add-on keeps the certificate for that name (its private key is made here and never leaves the box) and passes the connection on to Home Assistant, whose own login applies. Only your phones can reach it; support does not get this access |
+| `household` | On by default. The household app, see below |
 | `installable_addons` | Add-ons support may install or restart |
 | `blocked_integrations` | Integrations support may never set up or reload |
+
+## Household: adults and kids
+
+Home Assistant only knows admins and non-admins, and a non-admin can still control every
+device. So the rest of the family gets **no Home Assistant account**. They sign in to the
+household app instead, which allows only what you chose for each person.
+
+- **Manage people:** open this add-on's panel, then **Household**. Add each person as an
+  **adult** (password) or a **kid** (PIN, 4 to 6 digits). Pick their **rooms** (your Home Assistant
+  areas) and the **kinds of devices** they may use (lights, TV and speakers, blinds, ...).
+  **Exceptions** allow one device outside their rooms or block one inside them. **Access ends**
+  turns a person off on a date, for a babysitter or a guest.
+- **Kids never get locks, alarms or cameras,** even by exception.
+- **Open the app** at `http://<box address>:8100` at home. With phone access, phones with the NetBird
+  app also open `https://<name>:8443` away from home. Pick your name, enter the PIN or password.
+  "Add to Home Screen" makes it an app. Kids stay signed in on their own device; adults sign in again
+  after 30 days.
+- **Preview** shows exactly what a person sees. **Sign out** ends their sign-ins everywhere, and a new
+  PIN or password does the same. Five wrong tries lock the person for a while.
+- **Dashboards:** everyone gets an automatic one with a section per room. Custom dashboards (your own
+  views and cards per person) are coming. A card for a device the person may not use is never shown.
+- Every action is listed under **Activity** on the Household page. Support never sees any of this.
+
+To keep the app off your home network, clear port 8100 in this add-on's **Network** tab.
 
 ## Staying in control
 

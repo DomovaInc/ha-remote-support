@@ -25,8 +25,15 @@ configuration:
       Lets your own phones (NetBird app, with the phone code from your provider) open Home Assistant at the
       https address your provider gives this box, without opening anything on your router. Support does not
       get this access.
+  household:
+    name: Household app
+    description: >-
+      Sign-ins for your family (adults with a password, kids with a PIN) that see and control only the rooms
+      and devices you choose. Manage people under Household in this add-on's panel. Support never sees it.
   installable_addons:
     name: Add-ons support may install
   blocked_integrations:
     name: Integrations support may never touch
     description: Camera and alarm integrations by default.
+network:
+  8100/tcp: Household app on your home network (clear to turn it off on the LAN)
