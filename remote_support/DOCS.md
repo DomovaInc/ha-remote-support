@@ -38,13 +38,19 @@ and alarm integrations listed under *blocked integrations*.
 | `installable_addons` | Add-ons support may install or restart |
 | `blocked_integrations` | Integrations support may never set up or reload |
 
-## Your phones
+## Your phones and computers
 
-With `phone_access` on, open this add-on's panel and click **Add a phone** under *Your phones*. Scan the QR
-code with the phone's camera. It opens a page with the steps: install the NetBird app, paste your provider's
-server and a one-time code (good for one phone, 24 hours), then open your home. The phone then reaches only
-this box, from anywhere. *Your phones* lists every phone with when it was last online; **Remove** cuts a lost
-phone off at once. At home, the household app also works without NetBird.
+With `phone_access` on, open this add-on's panel and click **Add a device** under *Your phones and computers*.
+Scan the QR code with a phone's camera, or open the link on a Windows PC or Mac. The page shows the steps for
+that device, with a one-time code (good for one device, 24 hours):
+
+- **Phone or tablet:** install the NetBird app, paste your provider's server and the code.
+- **Windows:** paste one command into PowerShell (as administrator). It installs NetBird from netbird.io and
+  connects it with the code.
+- **Mac:** paste one command into Terminal. It installs NetBird from netbird.io and connects it with the code.
+
+The device then reaches only this box, from anywhere. The list shows every device with when it was last
+online; **Remove** cuts a lost one off at once. At home, the household app also works without NetBird.
 
 The page's **Open in the app** button opens the Home Assistant app with your address already filled in;
 the person only signs in. If Home Assistant's *External URL* (Settings → System → Network) is empty, the add-on
