@@ -134,7 +134,7 @@ function render() {
 // ---- your phones: a one-time code (24 h) per phone, shown as a QR code that opens the join page on the phone
 const PH = {loaded: false, at: 0, list: [], pending: [], err: null, made: null};
 async function loadPhones() {
-  try { const d = await api("api/phones"); Object.assign(PH, {loaded: true, at: Date.now(), list: d.phones, pending: d.pending, url: d.url, err: null}); }
+  try { const d = await api("api/phones"); Object.assign(PH, {loaded: true, at: Date.now(), list: d.phones, pending: d.pending, url: d.url, ext: d.external_url, purl: d.phone_url, err: null}); }
   catch (e) { Object.assign(PH, {loaded: true, at: Date.now(), err: e.message}); }
   drawPhones();
 }
@@ -148,7 +148,7 @@ function drawPhones() {
     ${m ? `<div style="display:flex;gap:20px;flex-wrap:wrap;align-items:flex-start;margin:14px 0;padding:14px;border:1px solid var(--line);border-radius:10px">
         ${m.qr ? `<div style="width:200px;background:#fff;padding:6px;border-radius:8px">${m.qr}</div>` : ""}
         <div style="flex:1;min-width:220px"><strong>${esc(m.name)}: scan this with the phone's camera</strong>
-          <p>It opens a page with the steps: install NetBird, paste the server and the one-time code, then open your home.</p>
+          <p>It opens a page with the steps: install NetBird and paste the server and the one-time code, then install Home Assistant and open it already set up for your home.</p>
           <p class="note">Not on that phone? Send it this link: <a href="${esc(m.join_url)}" target="_blank" rel="noopener">${esc(m.join_url)}</a><br>
           Works once, until ${esc(m.expires)}. Anyone with the link can add one device, so send it only to the phone's owner.</p>
           <details><summary class="note">Typing it in by hand</summary><dl style="margin-top:6px"><dt>Server</dt><dd><code>${esc(m.management_url)}</code></dd>
@@ -162,13 +162,19 @@ function drawPhones() {
       : `<p class="muted" style="margin-top:10px">No phones yet. Click <em>Add a phone</em> and scan the code with it.</p>`}
     ${PH.pending.length ? `<p class="note">Codes waiting to be used: ${PH.pending.map((x) => `${esc(x.name)} (until ${esc(x.expires)})`).join(", ")}.</p>` : ""}
     <p class="note">Phones reach only this box: Home Assistant at <strong>${esc(PH.url || "")}</strong> and the household app on port 8443.
-      At home, the household app also works without NetBird. Remove a lost phone here and it is cut off at once.</p>`;
+      At home, the household app also works without NetBird. Remove a lost phone here and it is cut off at once.</p>
+    ${PH.purl && PH.ext !== PH.purl ? `<p class="note">Home Assistant's external address is ${PH.ext ? `<strong>${esc(PH.ext)}</strong>` : "empty"};
+      the app and notification links use it away from home. <button id="useext">Use ${esc(PH.purl)}</button></p>` : ""}`;
   $("#addphone").onclick = async () => {
     const name = prompt("Whose phone is it? (for example: Pat's iPhone)", "");
     if (name === null) return;
     const b = $("#addphone"); b.disabled = true; b.textContent = "…";
     try { PH.made = {...await api("api/phones", {name: name.trim()}), name: name.trim() || "Phone"}; await loadPhones(); }
     catch (e) { alert(e.message); } finally { drawPhones(); }
+  };
+  const ue = $("#useext"); if (ue) ue.onclick = async () => {
+    if (!confirm(`Set Home Assistant's external address to ${PH.purl}?`)) return;
+    try { await api("api/phone/external", {}); await loadPhones(); } catch (e) { alert(e.message); }
   };
   const d = $("#phonedone"); if (d) d.onclick = () => { PH.made = null; loadPhones(); };
   for (const b of box.querySelectorAll("[data-rmphone]")) b.onclick = async () => {

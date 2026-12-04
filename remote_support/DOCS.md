@@ -46,6 +46,15 @@ server and a one-time code (good for one phone, 24 hours), then open your home. 
 this box, from anywhere. *Your phones* lists every phone with when it was last online; **Remove** cuts a lost
 phone off at once. At home, the household app also works without NetBird.
 
+The page's **Open in the app** button opens the Home Assistant app with your address already filled in;
+the person only signs in. If Home Assistant's *External URL* (Settings → System → Network) is empty, the add-on
+sets it to the phone address, so app and notification links work away from home. It never replaces an address
+you set; *Your phones* offers a button to switch to the phone address if you want to.
+
+To keep NetBird connected on Android, turn on *Always-on VPN* for it (Settings → Network → VPN) and set its
+battery use to *Unrestricted*. On iPhone, keep *Background App Refresh* on for NetBird; Low Power Mode can
+pause it.
+
 ## Household: adults and kids
 
 Home Assistant only knows admins and non-admins, and a non-admin can still control every

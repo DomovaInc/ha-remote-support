@@ -53,7 +53,7 @@ OPTIONS = json.loads((DATA / "options.json").read_text())
 STATE_FILE = DATA / "state.json"
 AUDIT_FILE = DATA / "audit.log"
 AGREEMENT_FILE = HERE / "agreement.md"
-AGENT_VERSION = "0.4.0"
+AGENT_VERSION = "0.4.1"
 AGREEMENT_VERSION = "6"  # 2: Marketplace updates, 3: removing add-ons and integrations, 4: waiting mode, 5: phone access,
 # 6: support manages household people
 IFACE = os.environ.get("RS_IFACE", "wt0")
@@ -457,6 +457,7 @@ class Link:
             cls.tls_ip = ip
             if HOUSEHOLD:
                 await household.Server.start_tls(ip, ctx)
+            asyncio.create_task(external_url_if_empty())
             print(f"phone https on {ip}:{PHONE_TLS_PORT} ({phone_name()}) -> {HA_HOST}:{HA_PORT}"
                   f"{' (TLS)' if cls.ha_ssl else ''}")
         except (OSError, ssl.SSLError) as e:
@@ -585,6 +586,39 @@ def phone_status():
         except (ssl.SSLError, OSError, ValueError, KeyError):
             pass
     return out
+
+
+async def ha_external_url():
+    try:
+        return ((await HA.ws("get_config")) or {}).get("external_url")
+    except Exception:
+        return None
+
+
+async def external_url_if_empty():
+    """Home Assistant's External URL is what its apps and notification links use away from home.
+    Fill it with the phone address when the owner left it empty; never replace one they set."""
+    url = phone_url()
+    if not url or await ha_external_url():
+        return
+    try:
+        await HA.ws("config/core/update", external_url=url)
+        audit("remote support", f"set Home Assistant's external address to {url} (it was empty)")
+        await HA.notify(f"Home Assistant's external address is now {url}, the address your phones use "
+                        "through Remote Support. You can change it in Settings → System → Network.",
+                        notification_id="remote_support_external_url")
+    except Exception as e:
+        print("could not set the external address:", e)
+
+
+async def p_external(request):
+    """The owner asks to use the phone address as Home Assistant's External URL (replacing theirs)."""
+    url = phone_url()
+    if not url:
+        raise fail(409, "the phone address is not ready yet")
+    await HA.ws("config/core/update", external_url=url)
+    audit(owner(request), f"set Home Assistant's external address to {url}")
+    return jresp({"ok": True, "external_url": url})
 
 
 async def openssl(*args, data=None):
@@ -1554,7 +1588,9 @@ async def qr_svg(text):
 async def p_phones(request):
     if not PHONE:
         raise fail(409, "phone access is off (Configuration tab)")
-    return jresp(await portal_call("GET", "phones"))
+    d = await portal_call("GET", "phones")
+    d.update(external_url=await ha_external_url(), phone_url=phone_url())
+    return jresp(d)
 
 
 async def p_phone_add(request):
@@ -1578,6 +1614,7 @@ def main():
     app.router.add_get("/api/phones", p_phones)
     app.router.add_post("/api/phones", p_phone_add)
     app.router.add_post("/api/phones/{pid}/remove", p_phone_remove)
+    app.router.add_post("/api/phone/external", p_external)
     app.router.add_get("/", p_index)
     app.router.add_get("/api/state", p_state)
     app.router.add_post("/api/accept", p_accept)
