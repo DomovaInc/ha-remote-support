@@ -4,7 +4,8 @@ Home Assistant itself has only admin and non-admin users, and a non-admin can st
 through its API. So household members get no Home Assistant account at all: they sign in here (adults with
 a password, kids with a PIN), and this module calls Home Assistant for them, only for what their access allows.
 
-  * Home app   LAN :8100 (http) and, with phone access, https://<name>:8443 over NetBird (same certificate).
+  * Home app   LAN :8100 (http) and, with phone access, https://<name>-family.<domain> (port 443, picked by the
+               name the browser asks for) or https://<name>:8443 over NetBird (same certificate).
   * Management in the add-on panel (HA ingress, admins only): people, access, sign-outs, activity.
 
 Access check, for every card shown, every live update and every action:
@@ -85,11 +86,11 @@ CFG = {}  # set by configure()
 HTTP: ClientSession = None
 
 
-def configure(sup, token, data_dir, here, now, owner, link_ip, phone_url):
+def configure(sup, token, data_dir, here, now, owner, link_ip, phone_url, family_url=lambda: None):
     """Wiring from the agent: Supervisor URL + token, /data, the page folder, clock, the ingress user's name,
     the current NetBird address (callable) and the phone https base URL (callable, or None)."""
     CFG.update(sup=sup, token=token, data=Path(data_dir), here=Path(here), now=now, owner=owner,
-               link_ip=link_ip, phone_url=phone_url)
+               link_ip=link_ip, phone_url=phone_url, family_url=family_url)
     Store.load()
 
 
@@ -536,7 +537,8 @@ async def lan_url():
 
 async def app_urls():
     phone = CFG["phone_url"]()
-    return {"lan": await lan_url(), "remote": f"{phone}:{APP_TLS_PORT}" if phone else None}
+    # https://<name>-family.<domain> on the normal port once the certificate covers it, else :8443
+    return {"lan": await lan_url(), "remote": CFG["family_url"]() or (f"{phone}:{APP_TLS_PORT}" if phone else None)}
 
 
 async def a_get(request):
@@ -918,7 +920,7 @@ class Server:
 
     @classmethod
     async def start_tls(cls, ip, ctx):
-        """The same app over NetBird, with the phone certificate (https://<name>:8443)."""
+        """The same app over NetBird, with the phone certificate (https://<name>:8443; port 443 is routed by name)."""
         if not cls.runner:
             return
         await cls.stop_tls()

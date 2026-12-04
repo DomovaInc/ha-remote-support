@@ -74,7 +74,7 @@ household app instead, which allows only what you chose for each person.
   turns a person off on a date, for a babysitter or a guest.
 - **Kids never get locks, alarms or cameras,** even by exception.
 - **Open the app** at `http://<box address>:8100` at home. With phone access, phones with the NetBird
-  app also open `https://<name>:8443` away from home. Pick your name, enter the PIN or password.
+  app also open `https://<name>-family.<domain>` away from home (older certificates: `https://<name>:8443`). Pick your name, enter the PIN or password.
   "Add to Home Screen" makes it an app. Kids stay signed in on their own device; adults sign in again
   after 30 days.
 - **Preview** shows exactly what a person sees. **Sign out** ends their sign-ins everywhere, and a new

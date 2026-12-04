@@ -134,7 +134,7 @@ function render() {
 // ---- your phones: a one-time code (24 h) per phone, shown as a QR code that opens the join page on the phone
 const PH = {loaded: false, at: 0, list: [], pending: [], err: null, made: null};
 async function loadPhones() {
-  try { const d = await api("api/phones"); Object.assign(PH, {loaded: true, at: Date.now(), list: d.phones, pending: d.pending, url: d.url, ext: d.external_url, purl: d.phone_url, err: null}); }
+  try { const d = await api("api/phones"); Object.assign(PH, {loaded: true, at: Date.now(), list: d.phones, pending: d.pending, url: d.url, ext: d.external_url, purl: d.phone_url, fam: d.family_url, err: null}); }
   catch (e) { Object.assign(PH, {loaded: true, at: Date.now(), err: e.message}); }
   drawPhones();
 }
@@ -161,7 +161,7 @@ function drawPhones() {
           <td style="text-align:right"><button class="danger" data-rmphone="${esc(p.id)}" data-name="${esc(p.name)}">Remove</button></td></tr>`).join("")}</tbody></table>`
       : `<p class="muted" style="margin-top:10px">Nothing added yet. Click <em>Add a device</em>, then scan the code with the phone or open the link on the computer.</p>`}
     ${PH.pending.length ? `<p class="note">Codes waiting to be used: ${PH.pending.map((x) => `${esc(x.name)} (until ${esc(x.expires)})`).join(", ")}.</p>` : ""}
-    <p class="note">They reach only this box: Home Assistant at <strong>${esc(PH.url || "")}</strong> and the household app on port 8443.
+    <p class="note">They reach only this box: Home Assistant at <strong>${esc(PH.url || "")}</strong> and the household app at <strong>${esc(PH.fam || (PH.url ? PH.url + ":8443" : ""))}</strong>.
       At home, the household app also works without NetBird. Remove a lost device here and it is cut off at once.</p>
     ${PH.purl && PH.ext !== PH.purl ? `<p class="note">Home Assistant's external address is ${PH.ext ? `<strong>${esc(PH.ext)}</strong>` : "empty"};
       the app and notification links use it away from home. <button id="useext">Use ${esc(PH.purl)}</button></p>` : ""}`;

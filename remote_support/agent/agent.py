@@ -53,7 +53,7 @@ OPTIONS = json.loads((DATA / "options.json").read_text())
 STATE_FILE = DATA / "state.json"
 AUDIT_FILE = DATA / "audit.log"
 AGREEMENT_FILE = HERE / "agreement.md"
-AGENT_VERSION = "0.4.2"
+AGENT_VERSION = "0.4.3"
 AGREEMENT_VERSION = "6"  # 2: Marketplace updates, 3: removing add-ons and integrations, 4: waiting mode, 5: phone access,
 # 6: support manages household people
 IFACE = os.environ.get("RS_IFACE", "wt0")
@@ -340,6 +340,7 @@ class Link:
     phone_server = None
     phone_ip = None
     tls_server = None
+    family = None  # <name>-family.<domain> when the certificate covers it: the household app on port 443
     tls_ip = None
     ha_ssl = False
     link_ip = None
@@ -453,12 +454,16 @@ class Link:
             ctx = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH)
             ctx.minimum_version = ssl.TLSVersion.TLSv1_2
             ctx.load_cert_chain(cert, key)
-            cls.tls_server = await asyncio.start_server(relay_to_ha_tls, ip, PHONE_TLS_PORT, ssl=ctx)
+            names = cert_info(cert)["names"]
+            cls.family = family_name() if family_name() in names else None
+            ctx.sni_callback = remember_sni
+            cls.tls_server = await asyncio.get_running_loop().create_server(ByName, ip, PHONE_TLS_PORT, ssl=ctx)
             cls.tls_ip = ip
             if HOUSEHOLD:
                 await household.Server.start_tls(ip, ctx)
             asyncio.create_task(external_url_if_empty())
             print(f"phone https on {ip}:{PHONE_TLS_PORT} ({phone_name()}) -> {HA_HOST}:{HA_PORT}"
+                  f"{f'; {cls.family} -> household app' if cls.family else ''}"
                   f"{' (TLS)' if cls.ha_ssl else ''}")
         except (OSError, ssl.SSLError) as e:
             print("phone https could not start:", e)
@@ -503,6 +508,27 @@ class Link:
                 await cls.apply(app)
             if cls.tls_server:
                 await cls.refresh_ha_ssl()
+
+
+def remember_sni(ssl_obj, server_name, ctx):
+    """TLS handshake: keep the name the browser asked for, so the connection can be routed by it."""
+    ssl_obj.sni = (server_name or "").lower()
+
+
+class ByName(asyncio.Protocol):
+    """Port 443 over NetBird: https://<name>-family.<domain> is the household app, every other name is
+    relayed to Home Assistant. Decided once per connection, after the handshake, by the name asked for;
+    the two are different sites, so a browser never mixes their connections or their cookies."""
+
+    def connection_made(self, transport):
+        sni = getattr(transport.get_extra_info("ssl_object"), "sni", "")
+        runner = household.Server.runner if HOUSEHOLD else None
+        if Link.family and sni == Link.family and runner:
+            inner = runner.server()
+        else:
+            inner = asyncio.StreamReaderProtocol(asyncio.StreamReader(), relay_to_ha_tls)
+        transport.set_protocol(inner)
+        inner.connection_made(transport)
 
 
 async def relay_to_ha_tls(reader, writer):
@@ -572,6 +598,16 @@ def cert_info(path):
             .isoformat(timespec="seconds")}
 
 
+def family_name():
+    """<name>-family.<domain>: the household app's own address, next to Home Assistant's."""
+    n = phone_name()
+    return f"{n.split('.', 1)[0]}-family.{n.split('.', 1)[1]}" if n and "." in n else None
+
+
+def family_url():
+    return f"https://{Link.family}" if PHONE and Link.tls_server and Link.family and HOUSEHOLD else None
+
+
 def phone_url():
     """https://<name> while phone https is serving, else None."""
     return f"https://{phone_name()}" if PHONE and Link.tls_server and phone_name() else None
@@ -579,7 +615,8 @@ def phone_url():
 
 def phone_status():
     cert = PHONE_DIR / "cert.pem"
-    out = {"on": PHONE, "name": phone_name(), "https": Link.tls_server is not None, "expires": None}
+    out = {"on": PHONE, "name": phone_name(), "https": Link.tls_server is not None, "expires": None,
+           "family": Link.family if Link.tls_server else None}
     if cert.exists():
         try:
             out["expires"] = cert_info(cert)["expires"]
@@ -634,16 +671,22 @@ async def h_phone_csr(request):
     """A new private key (kept here) and a certificate request for the provider to sign."""
     if not PHONE:
         raise fail(409, "the owner turned Phone access off")
-    name = str((await body_of(request)).get("name", "")).strip().lower()
+    b = await body_of(request)
+    name = str(b.get("name", "")).strip().lower()
     if not FQDN_RE.match(name):
         raise fail(400, "name must be a host name like home.example.com")
+    extra = [str(x).strip().lower() for x in (b.get("names") or [])][:3]
+    if any(not FQDN_RE.match(x) for x in extra):
+        raise fail(400, "names must be host names like home.example.com")
+    names = [name] + [x for x in dict.fromkeys(extra) if x != name]
     PHONE_DIR.mkdir(mode=0o700, exist_ok=True)
     key = PHONE_DIR / "key.next"
     await openssl("genpkey", "-algorithm", "EC", "-pkeyopt", "ec_paramgen_curve:P-256", "-out", str(key))
     os.chmod(key, 0o600)
     (PHONE_DIR / "name.next").write_text(name)
-    csr = await openssl("req", "-new", "-key", str(key), "-subj", f"/CN={name}", "-addext", f"subjectAltName=DNS:{name}")
-    return jresp({"name": name, "csr": csr.decode()})
+    csr = await openssl("req", "-new", "-key", str(key), "-subj", f"/CN={name}",
+                        "-addext", "subjectAltName=" + ",".join(f"DNS:{x}" for x in names))
+    return jresp({"name": name, "names": names, "csr": csr.decode()})
 
 
 async def h_phone_cert(request):
@@ -1589,7 +1632,7 @@ async def p_phones(request):
     if not PHONE:
         raise fail(409, "phone access is off (Configuration tab)")
     d = await portal_call("GET", "phones")
-    d.update(external_url=await ha_external_url(), phone_url=phone_url())
+    d.update(external_url=await ha_external_url(), phone_url=phone_url(), family_url=family_url())
     return jresp(d)
 
 
@@ -1621,7 +1664,7 @@ def main():
     app.router.add_post("/api/pause", p_pause)
     app.router.add_post("/api/withdraw", p_withdraw)
     if HOUSEHOLD:
-        household.configure(SUP, TOKEN, DATA, HERE, now, owner, lambda: Link.link_ip, phone_url)
+        household.configure(SUP, TOKEN, DATA, HERE, now, owner, lambda: Link.link_ip, phone_url, family_url)
         household.add_admin_routes(app.router)
     app.on_startup.append(on_startup)
     app.on_cleanup.append(on_cleanup)
