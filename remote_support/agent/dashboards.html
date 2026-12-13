@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Family dashboards</title>
+<style>
+  :root { --bg:#f5f6f8; --ink:#1f2328; --muted:#5f6670; --accent:#0b72c4 }
+  @media (prefers-color-scheme: dark) { :root { --bg:#111418; --ink:#e6e8eb; --muted:#9aa3ad; --accent:#4aa3ef } }
+  * { box-sizing:border-box }
+  body { margin:0; font:15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background:var(--bg); color:var(--ink) }
+  main { max-width:1000px; margin:0 auto; padding:24px 16px 48px }
+  h1 { font-size:22px; margin:0 }
+  .sub { color:var(--muted); margin:4px 0 20px }
+  .row { display:flex; gap:10px; align-items:center; justify-content:space-between; flex-wrap:wrap }
+  a { color:var(--accent) }
+  .btn { font-weight:600; border-radius:8px; padding:7px 14px; border:1px solid #d0d7de; text-decoration:none }
+</style>
+</head>
+<body>
+<main>
+  <div class="row"><h1>Family dashboards</h1><a class="btn" href="./">← Remote Support</a></div>
+  <p class="sub">Simple Home Assistant dashboards for the family, in English and French: a home page, one page per
+    kind of device and one per floor. Pick the devices, name them in each language, then publish. Only dashboards
+    made here are ever changed. Your support provider can help set them up (names, types and rooms only), unless
+    you turn off <em>Allow dashboard setup</em>.</p>
+  <div id="app"></div>
+</main>
+<script src="dash-editor.js"></script>
+<script>
+async function call(path, body) {
+  const r = await fetch(path, body === undefined ? {} : {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(d.error || `Error ${r.status}`);
+  return d;
+}
+DashEditor.mount(document.getElementById("app"), {
+  get: () => call("api/dashboards"),
+  save: (spec) => call("api/dashboards", {spec}),
+  preview: (spec) => call("api/dashboards/preview", {spec}),
+  publish: (spec) => call("api/dashboards/publish", {spec}),
+});
+</script>
+</body>
+</html>

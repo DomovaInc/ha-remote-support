@@ -19,6 +19,11 @@ configuration:
     description: >-
       Lets support install and update community items from the Marketplace (formerly HACS), as the support
       agreement says. Community code is not reviewed by Home Assistant. Turn off to keep support out of them.
+  allow_dashboards:
+    name: Allow dashboard setup
+    description: >-
+      Lets support set up and update the family dashboards (Home, Maison) that Remote Support creates. Support
+      sees device names, types and rooms only, never states, readings or pictures. Turn off to edit them only yourself.
   allow_household:
     name: Allow household management
     description: >-

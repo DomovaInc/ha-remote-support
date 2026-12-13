@@ -17,7 +17,8 @@ reach your Home Assistant dashboard or anything else on your network.
 Support **can** install OS, Core, Supervisor, add-on and device firmware
 updates (a backup is taken first), take backups, add and reload integrations,
 see which devices are offline (names only), read masked logs, restart, and
-manage the people in your household app (names and settings only).
+manage the people in your household app (names and settings only), and set up the
+family dashboards (device names, types and rooms only).
 
 Support **cannot** view cameras, alarms, locks, alerts, notifications,
 locations or sensor readings. It cannot download backups or touch the camera
@@ -33,6 +34,7 @@ and alarm integrations listed under *blocked integrations*.
 | `allow_restart` | Restart Home Assistant, reboot the box |
 | `allow_marketplace` | Install and update Marketplace (community, formerly HACS) items. On by default, as the agreement says (accepting the agreement also accepts the Marketplace warning for support). Community code is not reviewed by Home Assistant |
 | `allow_household` | Add, change, turn off and remove people in the household app and set their PIN or password. Support sees names and settings only, never device states or activity |
+| `allow_dashboards` | Set up and update the family dashboards Remote Support creates (Home, Maison). Support sees device names, types and rooms only, never states, readings or pictures, and never touches your own dashboards |
 | `phone_access` | On by default. Your own phones, joined to your provider's NetBird network with the phone code they give you, open Home Assistant at `https://<name>` (for example `https://akta.home.domova.ca`). This add-on keeps the certificate for that name (its private key is made here and never leaves the box) and passes the connection on to Home Assistant, whose own login applies. Only your phones can reach it; support does not get this access |
 | `household` | On by default. The household app, see below |
 | `installable_addons` | Add-ons support may install or restart |
@@ -60,6 +62,23 @@ you set; *Your phones* offers a button to switch to the phone address if you wan
 To keep NetBird connected on Android, turn on *Always-on VPN* for it (Settings → Network → VPN) and set its
 battery use to *Unrestricted*. On iPhone, keep *Background App Refresh* on for NetBird; Low Power Mode can
 pause it.
+
+## Family dashboards (English and French)
+
+Open this add-on's panel, then **Dashboards**. Remote Support suggests a first version from your Home
+Assistant floors and rooms: every light, thermostat, blind, lock, door and leak sensor, camera and TV,
+sorted by type, with an English and a French name. Untick what you don't want, fix names, move devices
+between floors, then **Publish**. You get one dashboard per language (**Home** and **Maison** by default)
+in the sidebar:
+
+- **First page:** what is going on right now in sentences (lights on, front door locked, doors, leaks,
+  temperatures, who's home), big buttons by type, a box per floor.
+- **Each type or floor:** big buttons, two per row, that light up when on; *All on* / *All off* per floor.
+
+Each person picks their language in their Home Assistant profile (Profile, Language) so states and menus
+match, and sets the dashboard in the same language as their default (Profile, Dashboard). Your provider
+can edit the same dashboards from their side (option `allow_dashboards`). Remote Support only ever writes
+the dashboards it created; your own are never changed.
 
 ## Household: adults and kids
 

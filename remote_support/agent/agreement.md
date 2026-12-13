@@ -20,6 +20,9 @@ remotely, as part of the support you purchased.
 - Manage the people in your household app: add adults and kids, choose their rooms and devices, set or reset
   their PIN or password, turn them off, sign them out and remove them. Support sees their names and settings
   only, never what they did or the state of your devices.
+- Set up and update simple dashboards for your family (one per language, such as Home and Maison): which
+  devices appear, on which page, with which names. Support sees device names, types and rooms only, never
+  their state, readings or pictures, and only changes dashboards Remote Support created, never your own.
 
 **What support cannot do**
 
@@ -34,7 +37,7 @@ remotely, as part of the support you purchased.
 
 - Every action is listed on this page, and each change also shows up as a Home Assistant notification.
 - You can turn off parts of this access in the add-on's Configuration tab, Marketplace updates and
-  household management included. Every household change support makes is listed on the Household page.
+  household management and dashboards included. Every household change support makes is listed on the Household page.
 - **Phone access:** your provider gives this box a private address (like `name.home.domova.ca`) and a
   certificate for it, so your own phones (NetBird app, with the phone code you were given) open Home
   Assistant securely from anywhere. Only your phones can reach it, and Home Assistant's own login applies.

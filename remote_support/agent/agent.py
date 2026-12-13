@@ -29,6 +29,7 @@ from pathlib import Path
 from aiohttp import ClientError, ClientSession, ClientTimeout, web
 
 import household
+import dashboards
 
 SUP = os.environ.get("RS_SUPERVISOR", "http://supervisor")
 def _token():
@@ -53,8 +54,8 @@ OPTIONS = json.loads((DATA / "options.json").read_text())
 STATE_FILE = DATA / "state.json"
 AUDIT_FILE = DATA / "audit.log"
 AGREEMENT_FILE = HERE / "agreement.md"
-AGENT_VERSION = "0.4.3"
-AGREEMENT_VERSION = "6"  # 2: Marketplace updates, 3: removing add-ons and integrations, 4: waiting mode, 5: phone access,
+AGENT_VERSION = "0.5.0"
+AGREEMENT_VERSION = "7"  # 2: Marketplace updates, 3: removing add-ons and integrations, 4: waiting mode, 5: phone access,
 # 6: support manages household people
 IFACE = os.environ.get("RS_IFACE", "wt0")
 SUPPORT_PORT = 8765
@@ -749,6 +750,16 @@ def household_support(handler):
     return h
 
 
+def dashboards_support(handler):
+    """Support's side of the dashboards editor: the owner's option, the staff name in the activity log."""
+    async def h(request):
+        need("dashboards")
+        staff = request.headers.get("X-Support-Staff", "")
+        request["dash_actor"] = f"support ({staff})" if STAFF_RE.match(staff) else "support"
+        return await handler(request)
+    return h
+
+
 def check_integration(domain):
     if (domain or "").lower() in BLOCKED:
         raise fail(403, f"integration '{domain}' is blocked on this box")
@@ -875,7 +886,7 @@ async def h_status(request):
         "machine": info.get("machine"),
         "resolution": pick(res, "unsupported", "unhealthy", "issues", "suggestions", "error"),
         "permissions": {p: bool(OPTIONS.get(f"allow_{p}")) for p in
-                        ("updates", "integration_setup", "logs", "restart", "marketplace", "household")},
+                        ("updates", "integration_setup", "logs", "restart", "marketplace", "household", "dashboards")},
         "installable_addons": sorted(INSTALLABLE),
         "blocked_integrations": sorted(BLOCKED),
         "management_url": management_url(),
@@ -1474,6 +1485,7 @@ def make_support_app():
     r.add_post("/v1/phone/csr", h_phone_csr)
     r.add_post("/v1/phone/cert", h_phone_cert)
     household.add_support_routes(r, household_support)
+    dashboards.add_support_routes(r, dashboards_support)
     return app
 
 
@@ -1511,7 +1523,7 @@ async def p_state(request):
         "household": HOUSEHOLD,
         "link": await Link.status(),
         "permissions": {p: bool(OPTIONS.get(f"allow_{p}")) for p in
-                        ("updates", "integration_setup", "logs", "restart", "marketplace", "household")},
+                        ("updates", "integration_setup", "logs", "restart", "marketplace", "household", "dashboards")},
         "blocked_integrations": sorted(BLOCKED),
         "installable_addons": sorted(INSTALLABLE),
         "audit": read_audit(),
@@ -1663,6 +1675,8 @@ def main():
     app.router.add_post("/api/accept", p_accept)
     app.router.add_post("/api/pause", p_pause)
     app.router.add_post("/api/withdraw", p_withdraw)
+    dashboards.configure(HA.ws, DATA, audit, lambda m: bg(HA.notify(m)), owner)
+    dashboards.add_owner_routes(app.router, HERE)
     if HOUSEHOLD:
         household.configure(SUP, TOKEN, DATA, HERE, now, owner, lambda: Link.link_ip, phone_url, family_url)
         household.add_admin_routes(app.router)

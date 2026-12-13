@@ -41,7 +41,7 @@
 </head>
 <body>
 <main>
-  <div class="top"><button class="back" id="back" type="button" aria-label="Back">← Back</button><h1>Remote Support <small class="muted" id="ver"></small></h1><a class="back" id="household" href="household" hidden style="margin-left:auto;text-decoration:none;color:var(--accent);border:1px solid var(--line);border-radius:8px">Household →</a></div>
+  <div class="top"><button class="back" id="back" type="button" aria-label="Back">← Back</button><h1>Remote Support <small class="muted" id="ver"></small></h1><a class="back" id="household" href="household" hidden style="margin-left:auto;text-decoration:none;color:var(--accent);border:1px solid var(--line);border-radius:8px">Household →</a><a class="back" href="dashboards" style="text-decoration:none;color:var(--accent);border:1px solid var(--line);border-radius:8px">Dashboards →</a></div>
   <p class="sub" id="provider">Lets your support provider maintain this box over a private link.</p>
   <div id="app"><div class="card muted">Loading…</div></div>
 </main>
@@ -67,7 +67,7 @@ async function api(path, body) {
   if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || r.status);
   return r.json();
 }
-const PERMS = {updates:"Updates and backups", integration_setup:"Integration and device setup", logs:"Logs (masked)", restart:"Restart and reboot", marketplace:"Marketplace (community) updates", household:"Household people (add, change, remove)"};
+const PERMS = {updates:"Updates and backups", integration_setup:"Integration and device setup", logs:"Logs (masked)", restart:"Restart and reboot", marketplace:"Marketplace (community) updates", household:"Household people (add, change, remove)", dashboards:"Dashboard setup"};
 let state;
 
 function render() {
