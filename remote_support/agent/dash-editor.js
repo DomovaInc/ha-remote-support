@@ -52,12 +52,18 @@
         draw();
       } catch (e) { el.innerHTML = `<div class="de"><div class="msg bad">${esc(e.message)}</div></div>`; }
     }
-    async function run(fn, done) {
+    async function run(fn, done, failed) {
       if (S.busy) return;
       S.busy = true; draw();
       try { const r = await fn(); S.busy = false; done(r); }
-      catch (e) { S.busy = false; say(e.message, false); }
+      catch (e) { S.busy = false; if (!(failed && failed(e))) say(e.message, false); }
     }
+    const published = (r) => { S.data.published = r.published; S.data.spec = S.spec; S.dirty = false; say(`Published: ${r.paths.map((p) => "/" + p).join(", ")}. Open them from the Home Assistant sidebar.`); };
+    // Dashboards Remote Support did not make: the owner's page (opts.takeOver) may replace them, support never.
+    const taken = (e) => {
+      if (!api.takeOver || !/already exists? and Remote Support did not create/.test(e.message)) return false;
+      S.msg = {text: e.message, ok: false, takeover: true, many: /dashboards at/.test(e.message)}; draw(); return true;
+    };
 
     function draw() {
       if (!S.spec) { el.innerHTML = `<div class="de note">Loading…</div>`; return; }
@@ -67,7 +73,7 @@
       const spare = (S.data.inventory.entities || []).filter((e) => !used().has(e.entity_id) && e.kind &&
         (!S.adding || (e.name + " " + e.entity_id).toLowerCase().includes(S.adding.toLowerCase())));
       el.innerHTML = `<div class="de">
-        ${S.msg ? `<div class="msg ${S.msg.ok ? "ok" : "bad"}">${esc(S.msg.text)}</div>` : ""}
+        ${S.msg ? `<div class="msg ${S.msg.ok ? "ok" : "bad"}">${esc(S.msg.text)}${S.msg.takeover ? ` <button class="small" data-a="takeover">Replace ${S.msg.many ? "them" : "it"} with these dashboards</button>` : ""}</div>` : ""}
         <div class="bar">
           <span class="grow note">${pub ? `Published ${esc((pub.at || "").slice(0, 16).replace("T", " "))} by ${esc(pub.by)}` : "Not published yet"}${S.dirty ? " · <strong>unsaved changes</strong>" : ""}</span>
           <button data-a="suggest" ${S.busy ? "disabled" : ""}>Start again from Home Assistant</button>
@@ -169,7 +175,11 @@
       if (a === "save") return run(() => api.save(sp), (r) => { S.spec = r.spec; S.data.spec = r.spec; S.dirty = false; say("Saved. Publish to update the dashboards in Home Assistant."); });
       if (a === "publish") {
         if (!confirm(`Publish ${sp.languages.map((l) => sp.title[l]).join(" and ")} to Home Assistant now?`)) return;
-        return run(() => api.publish(sp), (r) => { S.data.published = r.published; S.data.spec = sp; S.dirty = false; say(`Published: ${r.paths.map((p) => "/" + p).join(", ")}. Open them from the Home Assistant sidebar.`); });
+        return run(() => api.publish(sp), published, taken);
+      }
+      if (a === "takeover") {
+        if (!confirm("Replace the existing dashboards at these addresses? Whatever is on them now is overwritten.")) return;
+        return run(() => api.publish(sp, {take_over: true}), published);
       }
     }
     load();

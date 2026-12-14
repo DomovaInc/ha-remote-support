@@ -291,14 +291,22 @@ def outline(spec):
 
 
 # --------------------------------------------------------------- publishing
-async def publish(spec):
+async def publish(spec, take_over=False):
+    """take_over: the owner said yes to replacing dashboards Remote Support did not make (never support)."""
     ws = CFG["ws"]
     st = load()
     existing = {d["url_path"]: d for d in await ws("lovelace/dashboards/list")}
-    for lang in spec["languages"]:
-        up = spec["url_path"][lang]
-        if up in existing and up not in st["managed"]:
-            raise fail(409, f"a dashboard at /{up} already exists and Remote Support did not create it; pick another address")
+    theirs = [spec["url_path"][lang] for lang in spec["languages"]
+              if spec["url_path"][lang] in existing and spec["url_path"][lang] not in st["managed"]]
+    if theirs and not take_over:
+        where = ", ".join("/" + up for up in theirs)
+        raise fail(409, f"{'a dashboard' if len(theirs) == 1 else 'dashboards'} at {where} already exist"
+                        f"{'s' if len(theirs) == 1 else ''} and Remote Support did not create "
+                        f"{'it' if len(theirs) == 1 else 'them'}; pick another address or replace "
+                        f"{'it' if len(theirs) == 1 else 'them'}")
+    if theirs:
+        st["managed"] = sorted(set(st["managed"]) | set(theirs))
+        save_store({**load(), "managed": st["managed"]})
     for lang in spec["languages"]:
         up, cfg = spec["url_path"][lang], dashgen.build(spec, lang)
         if up not in existing:
@@ -348,7 +356,10 @@ async def h_preview(request):
 async def h_publish(request):
     b = await body(request)
     spec, dropped = clean(b.get("spec") or load()["spec"], await inventory())
-    paths = await publish(spec)
+    take_over = bool(b.get("take_over")) and not request.get("dash_actor")   # the owner only, never support
+    paths = await publish(spec, take_over)
+    if take_over:
+        CFG["audit"](actor(request), "let Remote Support replace existing dashboards", paths=paths)
     st = load()
     st.update(spec=spec, published={"at": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "by": actor(request), "paths": paths})
     save_store(st)

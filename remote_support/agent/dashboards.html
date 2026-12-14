@@ -38,7 +38,8 @@ DashEditor.mount(document.getElementById("app"), {
   get: () => call("api/dashboards"),
   save: (spec) => call("api/dashboards", {spec}),
   preview: (spec) => call("api/dashboards/preview", {spec}),
-  publish: (spec) => call("api/dashboards/publish", {spec}),
+  publish: (spec, extra) => call("api/dashboards/publish", {spec, ...(extra || {})}),
+  takeOver: true,
 });
 </script>
 </body>

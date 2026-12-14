@@ -54,7 +54,7 @@ OPTIONS = json.loads((DATA / "options.json").read_text())
 STATE_FILE = DATA / "state.json"
 AUDIT_FILE = DATA / "audit.log"
 AGREEMENT_FILE = HERE / "agreement.md"
-AGENT_VERSION = "0.6.1"
+AGENT_VERSION = "0.6.2"
 AGREEMENT_VERSION = "7"  # 2: Marketplace updates, 3: removing add-ons and integrations, 4: waiting mode, 5: phone access,
 # 6: support manages household people
 IFACE = os.environ.get("RS_IFACE", "wt0")
