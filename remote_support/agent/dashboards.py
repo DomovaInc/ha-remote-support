@@ -137,6 +137,15 @@ def to_french(text):
     return out[:1].upper() + out[1:] if out else text
 
 
+def fit(text, n):
+    """A label cut to n characters at a word where it can be (Home Assistant names can be long)."""
+    t = re.sub(r"\s+", " ", str(text or "")).strip()
+    if len(t) <= n:
+        return t
+    cut = t[:n].rsplit(" ", 1)[0]
+    return (cut if len(cut) >= n // 2 else t[:n]).rstrip(" -,·")
+
+
 def slug(text, taken):
     s = re.sub(r"[^a-z0-9]+", "-", (text or "").lower()).strip("-")[:24] or "floor"
     s = s if s[0].isalpha() else f"f-{s}"
@@ -152,12 +161,12 @@ def suggest(inv):
     taken, floors, where = set(), [], {}
     for f in sorted(inv["floors"], key=lambda f: (f.get("level") is None, f.get("level") or 0, f["name"])):
         fid = slug(f["name"], taken)
-        floors.append({"id": fid, "en": f["name"], "fr": to_french(f["name"]), "items": []})
+        floors.append({"id": fid, "en": fit(f["name"], 40), "fr": fit(to_french(f["name"]), 40), "items": []})
         where.update({a["id"]: fid for a in inv["areas"] if a["floor"] == f["id"]})
     for a in inv["areas"]:
         if a["id"] not in where:
             fid = slug(a["name"], taken)
-            floors.append({"id": fid, "en": a["name"], "fr": to_french(a["name"]), "items": []})
+            floors.append({"id": fid, "en": fit(a["name"], 40), "fr": fit(to_french(a["name"]), 40), "items": []})
             where[a["id"]] = fid
     other = None
     by_id = {f["id"]: f for f in floors}
@@ -166,7 +175,7 @@ def suggest(inv):
     for e in inv["entities"]:
         if e["domain"] in ("person", "device_tracker"):
             if e["domain"] == "person":
-                spec["people"].append({"entity": e["entity_id"], "en": e["name"], "fr": e["name"]})
+                spec["people"].append({"entity": e["entity_id"], "en": fit(e["name"], 60), "fr": fit(e["name"], 60)})
             continue
         if e["domain"] == "weather":
             spec.setdefault("weather", e["entity_id"])
@@ -180,7 +189,7 @@ def suggest(inv):
                 floors.append(other)
                 by_id[other["id"]] = other
             fid = other["id"]
-        by_id[fid]["items"].append({"entity": e["entity_id"], "kind": e["kind"], "en": e["name"], "fr": to_french(e["name"])})
+        by_id[fid]["items"].append({"entity": e["entity_id"], "kind": e["kind"], "en": fit(e["name"], 60), "fr": fit(to_french(e["name"]), 60)})
     spec["floors"] = [f for f in floors if f["items"]]
     return spec
 
@@ -194,9 +203,9 @@ def clean(spec, inv):
     dropped = []
 
     def text(v, n, what):
-        if not isinstance(v, str) or not v.strip() or len(v) > n:
+        if not isinstance(v, str) or not v.strip():
             raise fail(400, f"{what}: 1 to {n} characters")
-        return v.strip()
+        return fit(v, n)
 
     langs = [x for x in spec.get("languages") or [] if x in LANGS]
     if not langs:
@@ -222,8 +231,8 @@ def clean(spec, inv):
         if k:
             r["kind"] = k
         for lang in LANGS:
-            if i.get(lang):
-                r[lang] = text(i[lang], 60, f"{i['entity']} label ({lang})")
+            if isinstance(i.get(lang), str) and i[lang].strip():
+                r[lang] = fit(i[lang], 60)
         if i.get("icon"):
             if not ICON_RE.match(str(i["icon"])):
                 raise fail(400, f"{i['entity']}: icons look like mdi:lightbulb")
@@ -242,8 +251,8 @@ def clean(spec, inv):
         seen.add(fid)
         fl = {"id": fid, "items": [x for x in (item(i) for i in (f.get("items") or [])[:200]) if x]}
         for lang in LANGS:
-            if f.get(lang):
-                fl[lang] = text(f[lang], 40, f"floor name ({lang})")
+            if isinstance(f.get(lang), str) and f[lang].strip():
+                fl[lang] = fit(f[lang], 40)
         if f.get("icon"):
             if not ICON_RE.match(str(f["icon"])):
                 raise fail(400, "floor icons look like mdi:home-floor-1")
