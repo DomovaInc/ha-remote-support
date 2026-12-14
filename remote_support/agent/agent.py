@@ -54,7 +54,7 @@ OPTIONS = json.loads((DATA / "options.json").read_text())
 STATE_FILE = DATA / "state.json"
 AUDIT_FILE = DATA / "audit.log"
 AGREEMENT_FILE = HERE / "agreement.md"
-AGENT_VERSION = "0.5.0"
+AGENT_VERSION = "0.6.0"
 AGREEMENT_VERSION = "7"  # 2: Marketplace updates, 3: removing add-ons and integrations, 4: waiting mode, 5: phone access,
 # 6: support manages household people
 IFACE = os.environ.get("RS_IFACE", "wt0")
@@ -158,6 +158,11 @@ class State:
 
 
 STATE = State()
+# A box that joined by asking (no code pasted) keeps the code its provider sent in its own state file.
+if ENROLL is None:
+    ENROLL = parse_enrollment(STATE.d.get("enrollment_code"))
+# Where a new box asks to join. The add-on is Domova's; another provider sets support_portal.
+DEFAULT_PORTAL = "https://support.domova.ca"
 JOBS = {}
 TASKS = set()
 
@@ -1515,6 +1520,8 @@ async def p_state(request):
                       "updated": bool(STATE.d.get("agreement")) and not STATE.agreed},
         "enrolled": ENROLL is not None,
         "enrollment_bad": bool(OPTIONS.get("enrollment_code")) and ENROLL is None,
+        "join": join_status(),
+        "owner": owner(request),
         "provider": (ENROLL or {}).get("p"),
         "paused": STATE.paused,
         "active": STATE.enabled and Link.support_site is not None,
@@ -1585,16 +1592,18 @@ async def on_startup(app):
     HA.http = ClientSession()
     if HOUSEHOLD:
         await household.Server.start()
-    if ENROLL is not None and not STATE.agreed and not STATE.paused:
+    if not STATE.agreed and not STATE.paused:   # also a new box with no code: it asks from the panel
         bg(sidebar(True))
     # Agreement waiting (fresh install, or the text changed since the owner accepted): one notification that
     # stays until they accept. Its fixed id replaces itself, so restarts do not pile them up.
-    if ENROLL is not None and not STATE.agreed and not STATE.paused:
+    if not STATE.agreed and not STATE.paused:
         STATE.d["told_version"] = AGREEMENT_VERSION
         STATE.save()
         bg(tell_agreement_waiting())
     bg(Link.apply(app))
     bg(Link.watch(app))
+    if ENROLL is None and (STATE.d.get("join") or {}).get("status") == "pending":
+        bg(join_wait(app))
 
 
 async def on_cleanup(app):
@@ -1664,8 +1673,114 @@ async def p_phone_remove(request):
     return jresp(d)
 
 
+# --------------------------------------------------------------- asking to join (no code to paste)
+# The owner accepts the agreement and asks; the portal shows staff a short check code and, once they approve,
+# hands this box its enrollment code. Only this box can collect it: it holds the secret behind secret_hash.
+def join_portal():
+    u = str(OPTIONS.get("support_portal") or DEFAULT_PORTAL).rstrip("/")
+    return u if PORTAL_URL_RE.match(u) else DEFAULT_PORTAL
+
+
+def join_status():
+    j = STATE.d.get("join")
+    if ENROLL is not None or not j:
+        return None
+    return {k: j.get(k) for k in ("check_code", "expires", "status", "error", "name")}
+
+
+async def join_call(path, body):
+    async with HA.http.post(f"{join_portal()}/api/box/{path}", json=body, timeout=ClientTimeout(total=30)) as r:
+        d = await r.json(content_type=None)
+        if r.status >= 300:
+            raise fail(r.status if r.status in (400, 404, 429) else 502,
+                       d.get("error", f"portal answered {r.status}") if isinstance(d, dict) else f"portal answered {r.status}")
+        return d
+
+
+async def p_join(request):
+    if ENROLL is not None:
+        raise fail(409, "already set up")
+    b = await body_of(request)
+    if not STATE.agreed:
+        raise fail(409, "accept the agreement first")
+    name = str(b.get("name") or "").strip()[:80]
+    if not name:
+        raise fail(400, "enter your name")
+    secret = secrets.token_urlsafe(32)
+    try:
+        cfg = await HA.core("GET", "/api/config")
+        ha_name = (cfg or {}).get("location_name", "")
+    except web.HTTPException:
+        ha_name = ""
+    try:
+        d = await join_call("join", {"name": name, "contact": str(b.get("contact") or "")[:120], "ha_name": ha_name,
+                                     "secret_hash": hashlib.sha256(secret.encode()).hexdigest()})
+    except (ClientError, asyncio.TimeoutError, OSError, ValueError) as e:
+        raise fail(502, f"could not reach {join_portal()}: {e.__class__.__name__}")
+    STATE.d["join"] = {"id": d["id"], "secret": secret, "check_code": d["check_code"], "expires": d["expires"],
+                       "status": "pending", "name": name}
+    STATE.save()
+    audit(owner(request), f"asked for support (check code {d['check_code']})")
+    bg(join_wait(request.app))
+    return jresp({"ok": True, "check_code": d["check_code"]})
+
+
+async def p_join_cancel(request):
+    j = STATE.d.pop("join", None)
+    STATE.save()
+    if j and j.get("status") == "pending":
+        try:
+            await join_call(f"join/{j['id']}", {"secret": j["secret"], "cancel": True})
+        except (web.HTTPException, ClientError, asyncio.TimeoutError, OSError, ValueError):
+            pass
+        audit(owner(request), "cancelled the request for support")
+    return jresp({"ok": True})
+
+
+JOIN_WAITING = False
+
+
+async def join_wait(app):
+    """Ask the portal every few seconds (every 30 s after 10 minutes) until staff approve or decline."""
+    global ENROLL, JOIN_WAITING
+    if JOIN_WAITING:
+        return
+    JOIN_WAITING = True
+    try:
+        started = time.monotonic()
+        while ENROLL is None:
+            j = STATE.d.get("join")
+            if not j or j.get("status") != "pending":
+                return
+            try:
+                d = await join_call(f"join/{j['id']}", {"secret": j["secret"]})
+                j.pop("error", None)
+            except web.HTTPException as e:
+                d = {"status": "expired"} if e.status == 404 else None
+                j["error"] = None if d else json.loads(e.text).get("error")
+            except (ClientError, asyncio.TimeoutError, OSError, ValueError) as e:
+                d, j["error"] = None, f"cannot reach the portal ({e.__class__.__name__}), still trying"
+            if d and d.get("status") == "approved" and parse_enrollment(d.get("enrollment_code")):
+                STATE.d["enrollment_code"] = d["enrollment_code"]
+                STATE.d.pop("join", None)
+                STATE.d["portal_url"] = join_portal()
+                STATE.save()
+                ENROLL = parse_enrollment(d["enrollment_code"])
+                audit("support", "approved this box; connecting the private link")
+                await Link.apply(app)
+                return
+            if d and d.get("status") in ("declined", "expired", "cancelled"):
+                j["status"] = d["status"]
+            STATE.save()
+            await asyncio.sleep(5 if time.monotonic() - started < 600 else 30)
+    finally:
+        JOIN_WAITING = False
+
+
 def main():
     app = web.Application(middlewares=[ingress_only])
+    app.router.add_post("/api/join", p_join)
+    app.router.add_post("/api/join/cancel", p_join_cancel)
     app.router.add_get("/api/phones", p_phones)
     app.router.add_post("/api/phones", p_phone_add)
     app.router.add_post("/api/phones/{pid}/remove", p_phone_remove)

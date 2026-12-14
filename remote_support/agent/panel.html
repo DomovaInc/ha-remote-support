@@ -76,17 +76,31 @@ function render() {
   $("#household").hidden = !s.household;
   if (s.provider) $("#provider").textContent = `Lets ${s.provider} maintain this box over a private link.`;
   let html = "";
-  if (!s.enrolled) {
-    html += `<div class="card"><h2>Not set up yet</h2>
-      <p>${s.enrollment_bad ? '<span class="bad">The enrollment code is not valid.</span> ' : ""}
-      Paste the <strong>enrollment code</strong> from your support provider in this add-on's
-      <em>Configuration</em> tab, save, and restart the add-on.</p></div>`;
+  const j = s.join, asking = !s.enrolled && j && j.status === "pending";
+  const askFields = `<div class="row" style="margin:6px 0 12px">
+      <label style="flex:1 1 220px">Your name<br><input id="jname" value="${esc(j && j.name || (s.owner !== "owner" ? s.owner : ""))}" maxlength="80" style="width:100%;font:inherit;padding:7px 10px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--ink)"></label>
+      <label style="flex:1 1 220px">Phone or e-mail <span class="muted">(optional)</span><br><input id="jcontact" maxlength="120" style="width:100%;font:inherit;padding:7px 10px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--ink)"></label></div>`;
+  const pasteNote = `<p class="note">${s.enrollment_bad ? '<span class="bad">The enrollment code in the Configuration tab is not valid.</span> ' : ""}Got an enrollment code from your provider instead? Paste it in this add-on's <em>Configuration</em> tab and restart the add-on.</p>`;
+  if (asking) {
+    html += `<div class="card"><h2>Waiting for approval <span class="pill warn">Asked</span></h2>
+      <p>Your request went to your support provider. They will check this code with you:</p>
+      <p style="font-size:30px;font-weight:700;letter-spacing:.12em;margin:6px 0 10px;font-variant-numeric:tabular-nums">${esc(j.check_code)}</p>
+      <p>Once they approve, this box connects by itself. You can leave this page.</p>
+      ${j.error ? `<p class="bad">${esc(j.error)}</p>` : ""}
+      <p class="note">The request expires on ${esc((j.expires || "").slice(0,16).replace("T"," "))} UTC. <a href="#" id="jcancel">Cancel the request</a></p></div>`;
+  } else if (!s.enrolled) {
+    const was = j && j.status === "declined" ? `<p class="bad">Your provider declined the request. Contact them, then ask again.</p>`
+      : j && j.status ? `<p class="warn">The request expired or was cancelled. You can ask again.</p>` : "";
+    if (a.accepted) html += `<div class="card"><h2>Ask for support</h2>${was}${askFields}
+      <button class="primary" id="ask">Ask for support</button>${pasteNote}</div>`;
+    else if (was) html += `<div class="card">${was}</div>`;
   }
   if (!a.accepted) {
-    html += `<div class="card">${a.updated ? `<p><strong class="warn">The agreement was updated.</strong> Support is paused until you read and accept the new version below. Until then, your support provider can only see that this box is waiting for you, nothing else.</p>` : ""}<div class="agreement">${md(a.text)}</div>
+    html += `<div class="card">${!s.enrolled ? `<h2>Get support</h2><p>Read the agreement, enter your name and click the button. Your provider gets your request and a check code, and approves it.</p>` : ""}${a.updated ? `<p><strong class="warn">The agreement was updated.</strong> Support is paused until you read and accept the new version below. Until then, your support provider can only see that this box is waiting for you, nothing else.</p>` : ""}<div class="agreement">${md(a.text)}</div>
       <label class="check"><input type="checkbox" id="agree"> <span>I own this Home Assistant box and I agree to the terms above.</span></label>
-      <button class="primary" id="accept" disabled>Accept and turn on support</button></div>`;
-  } else {
+      ${!s.enrolled ? askFields : ""}
+      <button class="primary" id="accept" disabled>${s.enrolled ? "Accept and turn on support" : "Accept and ask for support"}</button>${!s.enrolled ? pasteNote : ""}</div>`;
+  } else if (s.enrolled) {
     const link = s.link || {};
     const status = s.paused ? `<span class="pill warn">Paused</span>`
       : s.active ? `<span class="pill ok">Active</span>`
@@ -125,7 +139,19 @@ function render() {
   const agree = $("#agree");
   if (agree) agree.onchange = () => ($("#accept").disabled = !agree.checked);
   const on = (id, fn) => { const el = $(id); if (el) el.onclick = async (ev) => { ev.preventDefault(); try { await fn(); } catch (e) { alert(e.message); } load(); }; };
-  on("#accept", () => api("api/accept", {version: a.version}));
+  const ask = async () => {
+    const name = $("#jname").value.trim(), contact = $("#jcontact").value.trim();
+    if (!name) throw new Error("Enter your name.");
+    return {name, contact};
+  };
+  on("#accept", async () => {
+    if (s.enrolled) return api("api/accept", {version: a.version});
+    const who = await ask();
+    await api("api/accept", {version: a.version});
+    return api("api/join", who);
+  });
+  on("#ask", async () => api("api/join", await ask()));
+  on("#jcancel", () => api("api/join/cancel", {}));
   on("#pause", () => api("api/pause", {paused: true}));
   on("#resume", () => api("api/pause", {paused: false}));
   on("#withdraw", () => confirm("Withdraw the agreement? Support stops until you accept it again.") ? api("api/withdraw", {}) : null);
@@ -196,7 +222,9 @@ $("#back").onclick = () => {
   else top.location.href = "/config";
 };
 load();
-setInterval(() => { if (!document.hidden && !$("#agree") && !PH.made) load(); }, 15000);
+setInterval(() => { if (!document.hidden && !$("#agree") && !$("#jname") && !PH.made) load(); }, 15000);
+// while a request waits, look every 5 s so the page turns to "Active" soon after approval
+setInterval(() => { if (!document.hidden && state && state.join && state.join.status === "pending") load(); }, 5000);
 </script>
 </body>
 </html>

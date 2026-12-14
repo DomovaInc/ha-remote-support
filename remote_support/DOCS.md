@@ -7,10 +7,15 @@ reach your Home Assistant dashboard or anything else on your network.
 
 ## Setup
 
-1. Paste the **enrollment code** from your support provider in the
-   **Configuration** tab and save.
-2. Start the add-on and open **Remote Support** in the sidebar.
-3. Read the agreement and accept it. Support can reach the box only after this.
+1. Start the add-on and open **Remote Support** in the sidebar.
+2. Read the agreement, enter your name and click **Accept and ask for support**.
+   The page shows a short check code, for example `K7M-4QX`.
+3. Your support provider sees your request with the same code and approves it.
+   The box then connects by itself; you can leave the page.
+
+Support can reach the box only after you accept the agreement *and* your provider
+approves it. If your provider gave you an **enrollment code** instead, paste it in
+the **Configuration** tab, save and restart the add-on, then accept the agreement.
 
 ## What support can and cannot do
 
@@ -28,6 +33,8 @@ and alarm integrations listed under *blocked integrations*.
 
 | Option | What it does |
 | --- | --- |
+| `enrollment_code` | Only if your provider gave you one; otherwise ask for support from the panel |
+| `support_portal` | Where the box asks for support; empty means Domova (`https://support.domova.ca`) |
 | `allow_updates` | Updates and backups |
 | `allow_integration_setup` | Add or reload integrations, install the listed add-ons, remove add-ons and unused integrations (a backup is taken first) |
 | `allow_logs` | Logs, with passwords, tokens and e-mail addresses masked |

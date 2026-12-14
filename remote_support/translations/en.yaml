@@ -1,7 +1,12 @@
 configuration:
   enrollment_code:
     name: Enrollment code
-    description: The code your support provider gave you. Paste it once.
+    description: >-
+      Only if your support provider gave you a code. Otherwise leave it empty and ask for support from
+      the Remote Support page; your provider approves it there.
+  support_portal:
+    name: Support portal
+    description: Where this box asks for support. Leave empty for Domova (https://support.domova.ca).
   allow_updates:
     name: Allow updates
     description: OS, Core, Supervisor, add-on and device firmware updates (a backup is taken first).

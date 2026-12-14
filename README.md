@@ -31,5 +31,6 @@ at any time, and every action is listed there.
 
 Install: Settings → Add-ons → Add-on store → ⋮ → Repositories → add
 `https://github.com/DomovaInc/ha-remote-support`, then install **Remote
-Support** and paste the enrollment code Domova gave you. Details are in the
-add-on's Documentation tab.
+Support**, open it in the sidebar, accept the agreement and click **Ask for support**. Domova
+approves the request (they check the short code on your screen) and the box connects by itself.
+Details are in the add-on's Documentation tab.

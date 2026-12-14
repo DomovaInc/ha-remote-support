@@ -1,5 +1,5 @@
 name: Remote Support
-version: "0.5.0"
+version: "0.6.0"
 slug: remote_support
 url: https://github.com/DomovaInc/ha-remote-support
 description: >-
@@ -63,6 +63,7 @@ options:
     - synology_dsm
 schema:
   enrollment_code: password?
+  support_portal: url?
   allow_updates: bool
   allow_integration_setup: bool
   allow_logs: bool
