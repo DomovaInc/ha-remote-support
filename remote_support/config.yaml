@@ -1,5 +1,5 @@
 name: Remote Support
-version: "0.7.0"
+version: "0.8.0"
 slug: remote_support
 url: https://github.com/DomovaInc/ha-remote-support
 description: >-
@@ -39,6 +39,7 @@ options:
   allow_marketplace: true
   allow_household: true
   allow_dashboards: true
+  allow_self_update: true
   phone_access: true
   household: true
   installable_addons:
@@ -71,6 +72,7 @@ schema:
   allow_marketplace: bool
   allow_household: bool
   allow_dashboards: bool
+  allow_self_update: bool
   phone_access: bool
   household: bool
   installable_addons: [str]

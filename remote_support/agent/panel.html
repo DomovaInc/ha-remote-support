@@ -67,7 +67,7 @@ async function api(path, body) {
   if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || r.status);
   return r.json();
 }
-const PERMS = {updates:"Updates and backups", integration_setup:"Integration and device setup", logs:"Logs (masked)", restart:"Restart and reboot", marketplace:"Marketplace (community) updates", household:"Household people (add, change, remove)", dashboards:"Dashboard setup"};
+const PERMS = {updates:"Updates and backups", integration_setup:"Integration and device setup", logs:"Logs (masked)", restart:"Restart and reboot", marketplace:"Marketplace (community) updates", household:"Household people (add, change, remove)", dashboards:"Dashboard setup", self_update:"Keep Remote Support up to date"};
 let state;
 
 function render() {

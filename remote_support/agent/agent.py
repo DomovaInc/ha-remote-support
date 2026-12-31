@@ -54,9 +54,9 @@ OPTIONS = json.loads((DATA / "options.json").read_text())
 STATE_FILE = DATA / "state.json"
 AUDIT_FILE = DATA / "audit.log"
 AGREEMENT_FILE = HERE / "agreement.md"
-AGENT_VERSION = "0.7.0"
-AGREEMENT_VERSION = "7"  # 2: Marketplace updates, 3: removing add-ons and integrations, 4: waiting mode, 5: phone access,
-# 6: support manages household people
+AGENT_VERSION = "0.8.0"
+AGREEMENT_VERSION = "8"  # 2: Marketplace updates, 3: removing add-ons and integrations, 4: waiting mode, 5: phone access,
+# 6: support manages household people, 8: Remote Support keeps itself up to date
 IFACE = os.environ.get("RS_IFACE", "wt0")
 SUPPORT_PORT = 8765
 # Phone access: the owner's phones (NetBird app) reach Home Assistant through this add-on. A plain TCP
@@ -316,6 +316,7 @@ async def tell_agreement_waiting(reminder=False):
 
 
 async def agreement_accepted():
+    bg(keep_auto_update())
     try:
         await HA.core("POST", "/services/persistent_notification/dismiss", {"notification_id": AGREEMENT_NOTE},
                       timeout=15)
@@ -891,12 +892,14 @@ async def h_status(request):
         "machine": info.get("machine"),
         "resolution": pick(res, "unsupported", "unhealthy", "issues", "suggestions", "error"),
         "permissions": {p: bool(OPTIONS.get(f"allow_{p}")) for p in
-                        ("updates", "integration_setup", "logs", "restart", "marketplace", "household", "dashboards")},
+                        ("updates", "integration_setup", "logs", "restart", "marketplace", "household", "dashboards",
+                         "self_update")},
         "installable_addons": sorted(INSTALLABLE),
         "blocked_integrations": sorted(BLOCKED),
         "management_url": management_url(),
         "load": await box_load(),
         "phone": phone_status(),
+        "remote_support": await self_version(),
     })
 
 
@@ -975,7 +978,7 @@ async def h_update_addon(request):
     if not SLUG_RE.match(slug):
         raise fail(400, "bad slug")
     if slug.endswith("remote_support"):
-        raise fail(403, "this add-on is updated by its owner")
+        raise fail(403, "Remote Support updates itself: use update/self")
     b = await body_of(request)
     return start_job(request, f"update add-on {slug}",
                      HA.sup("POST", f"/store/addons/{slug}/update", {"backup": bool(b.get("backup", True))},
@@ -1250,7 +1253,82 @@ async def h_hello(request):
     """What support may always see: the agent version and whether the owner still has to accept."""
     return jresp({"agent": AGENT_VERSION, "state": "active" if STATE.enabled else "waiting_for_agreement",
                   "agreement": {"current": AGREEMENT_VERSION,
-                                "accepted": (STATE.d.get("agreement") or {}).get("version")}})
+                                "accepted": (STATE.d.get("agreement") or {}).get("version")},
+                  "remote_support": await self_version()})
+
+
+# ------------------------------------------------------------------ keeping Remote Support itself up to date
+# Option allow_self_update (on by default, in the agreement): Home Assistant's own "Auto update" switch is on
+# for this add-on (the Supervisor installs a new version a day after it is released), and support may install
+# one at once from the portal. Supervisor refuses an add-on updating itself, so support's update goes through
+# Home Assistant's update entity for this add-on: the same as the owner clicking Update.
+async def self_version():
+    try:
+        i = await HA.sup("GET", "/addons/self/info", timeout=10)
+    except (web.HTTPException, asyncio.TimeoutError):
+        return None
+    return {"version": i.get("version"), "version_latest": i.get("version_latest"),
+            "update_available": bool(i.get("update_available")), "auto_update": bool(i.get("auto_update")),
+            "allowed": bool(OPTIONS.get("allow_self_update"))}
+
+
+async def keep_auto_update():
+    """Turn Home Assistant's Auto update switch on while the owner allows it (and accepted the agreement), off
+    again if they stop allowing it, but only if we turned it on. Applied when that answer changes, so an
+    owner who flips the switch in Home Assistant by hand is not overridden at every restart."""
+    want = bool(OPTIONS.get("allow_self_update")) and STATE.agreed
+    if STATE.d.get("auto_update_applied") == want:
+        return
+    try:
+        info = await HA.sup("GET", "/addons/self/info")
+        if want and not info.get("auto_update"):
+            await HA.sup("POST", "/addons/self/options", {"auto_update": True})
+            STATE.d["auto_update_by_us"] = True
+            audit("agent", "turned on automatic updates of Remote Support (option allow_self_update)")
+        elif not want and info.get("auto_update") and STATE.d.get("auto_update_by_us"):
+            await HA.sup("POST", "/addons/self/options", {"auto_update": False})
+            STATE.d.pop("auto_update_by_us", None)
+            audit("agent", "turned off automatic updates of Remote Support")
+        STATE.d["auto_update_applied"] = want
+        STATE.save()
+    except web.HTTPException as e:
+        print("auto update:", e.text)
+
+
+async def self_update_entity():
+    slug = (await HA.sup("GET", "/addons/self/info")).get("slug") or ""
+    for e in await HA.ws("config/entity_registry/list"):
+        if (e.get("platform") == "hassio" and e["entity_id"].startswith("update.") and slug
+                and str(e.get("unique_id") or "").startswith(slug)):
+            return e["entity_id"]
+    return None
+
+
+async def h_update_self(request):
+    """Support installs the waiting Remote Support version now (instead of a day later). The add-on restarts
+    on the new version; the box is back on the portal within a few minutes."""
+    need("self_update")
+    info = await self_version()
+    if not info:
+        raise fail(502, "the Supervisor did not answer")
+    if not info["update_available"]:
+        raise fail(409, f"Remote Support {info['version']} is already the latest version")
+    eid = await self_update_entity()
+    if not eid:
+        raise fail(502, "Home Assistant has no update entity for Remote Support yet: try again in a minute")
+    who_ = who(request)
+    audit(who_, f"started the update of Remote Support to {info['version_latest']}", target=eid)
+    await HA.notify(f"Support is updating Remote Support to {info['version_latest']}. It restarts in a few minutes.")
+
+    async def go():
+        await asyncio.sleep(1)   # let the answer reach the portal first: this container stops during the update
+        try:
+            await HA.core("POST", "/services/update/install", {"entity_id": eid, "backup": False}, timeout=3600)
+        except Exception as e:   # noqa: BLE001  (normally we are stopped before the answer comes)
+            audit(who_, "Remote Support update", "failed", error=str(getattr(e, "text", e))[:300])
+
+    bg(go())
+    return jresp({"ok": True, "from": info["version"], "to": info["version_latest"]}, 202)
 
 
 REMINDED = {"at": 0.0}
@@ -1460,6 +1538,7 @@ def make_support_app():
     r.add_get("/v1/updates", h_updates)
     r.add_post("/v1/updates/refresh", h_refresh)
     r.add_post("/v1/update/addon/{slug}", h_update_addon)
+    r.add_post("/v1/update/self", h_update_self)
     r.add_post("/v1/update/entity/{entity_id}", h_update_entity)
     r.add_post("/v1/update/{target}", h_update)
     r.add_get("/v1/backups", h_backups)
@@ -1530,7 +1609,8 @@ async def p_state(request):
         "household": HOUSEHOLD,
         "link": await Link.status(),
         "permissions": {p: bool(OPTIONS.get(f"allow_{p}")) for p in
-                        ("updates", "integration_setup", "logs", "restart", "marketplace", "household", "dashboards")},
+                        ("updates", "integration_setup", "logs", "restart", "marketplace", "household", "dashboards",
+                         "self_update")},
         "blocked_integrations": sorted(BLOCKED),
         "installable_addons": sorted(INSTALLABLE),
         "audit": read_audit(),
@@ -1566,6 +1646,7 @@ async def p_withdraw(request):
     STATE.save()
     audit(owner(request), "withdrew the support agreement")
     bg(Link.apply(request.app))
+    bg(keep_auto_update())
     return jresp({"ok": True})
 
 
@@ -1602,6 +1683,7 @@ async def on_startup(app):
         bg(tell_agreement_waiting())
     bg(Link.apply(app))
     bg(Link.watch(app))
+    bg(keep_auto_update())
     if ENROLL is None and (STATE.d.get("join") or {}).get("status") == "pending":
         bg(join_wait(app))
 

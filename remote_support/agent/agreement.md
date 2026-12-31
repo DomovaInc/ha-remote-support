@@ -17,6 +17,9 @@ remotely, as part of the support you purchased.
 - See which devices are offline. Support sees entity names only, never their values.
 - Read system logs, with passwords, tokens and e-mail addresses masked.
 - Restart Home Assistant and reboot the box.
+- Keep this add-on (Remote Support) up to date: Home Assistant's automatic updates are turned on for it, so a
+  new version installs itself about a day after it is released, and support can install a new version at
+  once, for example to fix a problem. Only versions published by your support provider are installed.
 - Manage the people in your household app: add adults and kids, choose their rooms and devices, set or reset
   their PIN or password, turn them off, sign them out and remove them. Support sees their names and settings
   only, never what they did or the state of your devices.
@@ -36,8 +39,8 @@ remotely, as part of the support you purchased.
 **You stay in control**
 
 - Every action is listed on this page, and each change also shows up as a Home Assistant notification.
-- You can turn off parts of this access in the add-on's Configuration tab, Marketplace updates and
-  household management and dashboards included. Every household change support makes is listed on the Household page.
+- You can turn off parts of this access in the add-on's Configuration tab, Marketplace updates,
+  household management, dashboards and keeping Remote Support up to date included. Every household change support makes is listed on the Household page.
 - **Phone access:** your provider gives this box a private address (like `name.home.domova.ca`) and a
   certificate for it, so your own phones (NetBird app, with the phone code you were given) open Home
   Assistant securely from anywhere. Only your phones can reach it, and Home Assistant's own login applies.

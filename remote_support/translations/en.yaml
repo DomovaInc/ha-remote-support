@@ -29,6 +29,11 @@ configuration:
     description: >-
       Lets support set up and update the family dashboards (Home, Maison) that Remote Support creates. Support
       sees device names, types and rooms only, never states, readings or pictures. Turn off to edit them only yourself.
+  allow_self_update:
+    name: Keep Remote Support up to date
+    description: >-
+      Turns on Home Assistant's automatic updates for this add-on (a new version installs itself a day after
+      it is released) and lets support install a new version at once. Turn off to update it only yourself.
   allow_household:
     name: Allow household management
     description: >-

@@ -42,6 +42,7 @@ and alarm integrations listed under *blocked integrations*.
 | `allow_marketplace` | Install and update Marketplace (community, formerly HACS) items. On by default, as the agreement says (accepting the agreement also accepts the Marketplace warning for support). Community code is not reviewed by Home Assistant |
 | `allow_household` | Add, change, turn off and remove people in the household app and set their PIN or password. Support sees names and settings only, never device states or activity |
 | `allow_dashboards` | Set up and update the family dashboards Remote Support creates (Home, Maison). Support sees device names, types and rooms only, never states, readings or pictures, and never touches your own dashboards |
+| `allow_self_update` | Keep Remote Support up to date: Home Assistant's automatic updates are on for this add-on (a new version installs itself a day after release) and support can install a new version at once. Off: you update it yourself |
 | `phone_access` | On by default. Your own phones, joined to your provider's NetBird network with the phone code they give you, open Home Assistant at `https://<name>` (for example `https://akta.home.domova.ca`). This add-on keeps the certificate for that name (its private key is made here and never leaves the box) and passes the connection on to Home Assistant, whose own login applies. Only your phones can reach it; support does not get this access |
 | `household` | On by default. The household app, see below |
 | `installable_addons` | Add-ons support may install or restart |
