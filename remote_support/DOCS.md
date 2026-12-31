@@ -81,6 +81,11 @@ in the sidebar:
 - **First page:** what is going on right now in sentences (lights on, front door locked, doors, leaks,
   temperatures, who's home), big buttons by type, a box per floor.
 - **Each type or floor:** big buttons, two per row, that light up when on; *All on* / *All off* per floor.
+- **Integrations:** in the editor's **Integrations** box, click any integration (built in or custom/HACS)
+  to give it its own page and a button on the first page, with a box per device. **WLED** has a card
+  made for it: brightness, colour and effects (Home Assistant 2026.11 or later), presets, playlist,
+  palette, speed, intensity and nightlight. Others show their devices' controls and readings. New
+  devices of an added integration appear at the next **Publish**.
 
 Each person picks their language in their Home Assistant profile (Profile, Language) so states and menus
 match, and sets the dashboard in the same language as their default (Profile, Dashboard). Your provider

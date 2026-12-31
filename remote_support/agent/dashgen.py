@@ -14,6 +14,9 @@ The site file lists the home's floors and the devices worth showing, each with a
   * Home      "Right now" in sentences, big buttons by type, a box per floor
   * by type   one page per type (Lights, Climate, ...), a box per floor
   * by floor  one page per floor, a box per type
+  * per integration  (optional) one page per integration the family added, a box per device:
+              WLED has its own card (brightness, colour, effects, presets, speed); any other
+              integration gets its devices' controls as plain tiles
 
 Only built-in cards (sections view, entities, markdown, grid, button, thermostat,
 picture-entity), so nothing breaks when Home Assistant updates. Unavailable devices hide
@@ -35,7 +38,9 @@ STRINGS = {
            "lights_on_0": "All lights are off", "lights_on_1": "1 light on", "lights_on_n": "{n} lights on",
            "locked": "locked", "unlocked": "unlocked", "closed_f": "closed", "open_f": "open",
            "doors_ok": "All doors are closed", "doors_open": "Open", "leaks_ok": "No water leaks", "leaks": "Water leak",
-           "nobody": "Nobody is home", "home_people": "At home"},
+           "nobody": "Nobody is home", "home_people": "At home",
+           "preset": "Preset", "playlist": "Playlist", "color_palette": "Colour palette", "speed": "Speed",
+           "intensity": "Intensity", "nightlight": "Nightlight", "audio_reactive": "Reacts to music", "all_segments": "Whole strip"},
     "fr": {"home": "Maison", "lights": "Lumières", "climate": "Climat", "blinds": "Stores", "security": "Sécurité",
            "cameras": "Caméras", "media": "Télé et musique", "appliances": "Électroménagers", "system": "Système",
            "right_now": "En ce moment", "choose": "Que voulez-vous contrôler?", "floors": "Étages",
@@ -48,7 +53,10 @@ STRINGS = {
            "lights_on_n": "{n} lumières allumées", "locked": "verrouillée", "unlocked": "déverrouillée",
            "closed_f": "fermée", "open_f": "ouverte", "doors_ok": "Toutes les portes sont fermées",
            "doors_open": "Ouverte", "leaks_ok": "Aucune fuite d'eau", "leaks": "Fuite d'eau",
-           "nobody": "Personne à la maison", "home_people": "À la maison"},
+           "nobody": "Personne à la maison", "home_people": "À la maison",
+           "preset": "Préréglage", "playlist": "Liste de lecture", "color_palette": "Palette de couleurs", "speed": "Vitesse",
+           "intensity": "Intensité", "nightlight": "Veilleuse", "audio_reactive": "Réagit à la musique",
+           "all_segments": "Toute la bande"},
 }
 
 # Type pages, in order: key, icon, kinds shown, whether its boxes are per floor (else per kind).
@@ -65,6 +73,14 @@ KIND_BOX = {"lock": "lock", "garage": "lock", "door": "door", "water": "water", 
             "temperature": "temperature", "humidity": "temperature", "air": "air"}
 ICON = {"lock": "mdi:lock", "door": "mdi:door", "water": "mdi:water-alert", "motion": "mdi:motion-sensor",
         "temperature": "mdi:thermometer", "air": "mdi:air-filter"}
+# Integrations with a card made for them, and the label and icon a page starts with when the family adds it.
+APP_DEFAULTS = {"wled": {"en": "Light strips", "fr": "Bandes lumineuses", "icon": "mdi:led-strip-variant", "made_for": True}}
+APP_ICON = "mdi:puzzle-outline"
+NEW_FEATURES = (2026, 11)   # light colour and effect rows on tiles: Home Assistant 2026.11 and later
+
+
+def app_path(domain):
+    return "app-" + domain.replace("_", "-")
 
 
 def label(item, lang):
@@ -178,6 +194,104 @@ def group_section(title, icon, items, lang, path=None, buttons=()):
     return {"type": "grid", "background": True, "cards": cards}
 
 
+def ha_at_least(version, want):
+    try:
+        return tuple(int(x) for x in str(version).split(".")[:2]) >= want
+    except ValueError:
+        return False
+
+
+def shown(card, e):
+    return {**card, "visibility": [{"condition": "state", "entity": e, "state_not": "unavailable"}]}
+
+
+def app_tile(e, name, features=(), cols=12, rows=None, tap=None):
+    card = {"type": "tile", "entity": e, "name": name, "vertical": False, "grid_options": {"columns": cols}}
+    if features:
+        card["features"] = list(features)
+        card["grid_options"]["rows"] = rows or 1 + len(features)
+    if tap:
+        card["tap_action"] = card["icon_tap_action"] = tap
+    return shown(card, e)
+
+
+def wled_cards(dev, lang, s, version):
+    """WLED: the strip (brightness; colour and effects where the tile has them), then presets, playlist,
+    palette, speed, intensity and the nightlight. Holding the strip opens the full colour and effect picker."""
+    ents = dev["entities"]
+    by_role = {}
+    for x in ents:
+        by_role.setdefault(x.get("role"), []).append(x)
+    lights = [x for x in ents if x["domain"] == "light"]
+    main = by_role.get("main") or []
+    segs = [x for x in lights if x not in main]
+    rich = ha_at_least(version, NEW_FEATURES)
+    strip = [{"type": "light-brightness"}] + ([{"type": "light-color", "controls": "hue"}, {"type": "light-effect"}] if rich else [])
+    cards = []
+    for x in main:
+        cards.append(app_tile(x["entity_id"], s["all_segments"], strip))
+    for x in segs:
+        alone = len(segs) == 1 and not main
+        name = label(dev, lang) if alone else (x.get(lang) or x.get("en") or label(dev, lang))
+        cards.append(app_tile(x["entity_id"], name, strip if alone else [{"type": "light-brightness"}],
+                              cols=12 if alone else 6))
+    for role in ("preset", "playlist", "color_palette"):
+        for x in by_role.get(role, []):
+            if x["domain"] == "select":
+                cards.append(app_tile(x["entity_id"], s[role], [{"type": "select-options", "style": "dropdown"}]))
+    for role in ("speed", "intensity"):
+        for x in by_role.get(role, []):
+            if x["domain"] == "number":
+                cards.append(app_tile(x["entity_id"], s[role], [{"type": "numeric-input", "style": "slider"}], cols=6))
+    for role in ("nightlight", "audio_reactive"):
+        for x in by_role.get(role, []):
+            if x["domain"] == "switch":
+                cards.append(app_tile(x["entity_id"], s[role], cols=6, tap={"action": "toggle"}))
+    return cards
+
+
+def plain_cards(dev, lang):
+    """Any other integration: each device's own controls and readings (never its settings) as tiles."""
+    cards = []
+    for x in [x for x in dev["entities"] if not x["config"]][:12]:
+        e, d = x["entity_id"], x["domain"]
+        name = x.get(lang) or x.get("en") or label(dev, lang)
+        if d == "camera":
+            cards.append(shown({"type": "picture-entity", "entity": e, "name": name, "camera_view": "auto",
+                                "show_state": False, "grid_options": {"columns": 12}}, e))
+        elif d == "climate":
+            cards.append(shown({"type": "thermostat", "entity": e, "name": name, "grid_options": {"columns": 12}}, e))
+        elif d == "light":
+            cards.append(app_tile(e, name, [{"type": "light-brightness"}], cols=6, rows=2))
+        elif d in ("switch", "fan", "siren", "humidifier"):
+            cards.append(app_tile(e, name, cols=6, tap={"action": "toggle"}))
+        elif d == "cover":
+            cards.append(app_tile(e, name, [{"type": "cover-open-close"}], cols=6, rows=2))
+        elif d == "lock":
+            cards.append(app_tile(e, name, [{"type": "lock-commands"}], cols=6, rows=2))
+        elif d == "select":
+            cards.append(app_tile(e, name, [{"type": "select-options", "style": "dropdown"}]))
+        elif d == "number":
+            cards.append(app_tile(e, name, [{"type": "numeric-input", "style": "slider"}], cols=6, rows=2))
+        elif d == "button":
+            cards.append(app_tile(e, name, cols=6, tap={"action": "perform-action", "perform_action": "button.press",
+                                                       "target": {"entity_id": e}}))
+        else:
+            cards.append(app_tile(e, name, cols=6))
+    return cards
+
+
+def app_sections(app, lang, s, version):
+    icon = app.get("icon") or APP_DEFAULTS.get(app["domain"], {}).get("icon") or APP_ICON
+    out = []
+    for dev in app.get("devices") or []:
+        cards = wled_cards(dev, lang, s, version) if app["domain"] == "wled" else plain_cards(dev, lang)
+        if cards:
+            out.append({"type": "grid", "background": True,
+                        "cards": [{"type": "heading", "heading": label(dev, lang), "heading_style": "title", "icon": icon}] + cards})
+    return out
+
+
 def light_buttons(lights, s):
     """All on / All off as one slim bar under the group."""
     on = [i["entity"] for i in lights if i.get("all", "both") == "both"]
@@ -206,6 +320,9 @@ def build(site, lang):
 
     # ---- Home: status, big buttons, a box per floor
     buttons = [big_button(s[key], icon, f"{base}/{key}") for key, icon, _, _ in types]
+    apps = [a for a in site.get("integrations") or [] if a.get("devices")]
+    app_icon = lambda a: a.get("icon") or APP_DEFAULTS.get(a["domain"], {}).get("icon") or APP_ICON  # noqa: E731
+    buttons += [big_button(label(a, lang), app_icon(a), f"{base}/{app_path(a['domain'])}") for a in apps]
     if site.get("system"):
         buttons.append(big_button(s["system"], "mdi:cog", f"{base}/system"))
     every_light = [i for i in items if i["kind"] == "light"]
@@ -256,6 +373,12 @@ def build(site, lang):
                 sections.append(group_section(s[key], icon, group, lang, f"{base}/{key}",
                                               light_buttons(group, s) if key == "lights" else ()))
         views.append(sub(f["id"], f.get("icon"), label(f, lang), sections))
+
+    # ---- a page per integration the family added: a group per device
+    for a in apps:
+        sections = app_sections(a, lang, s, site.get("ha_version"))
+        if sections:
+            views.append(sub(app_path(a["domain"]), app_icon(a), label(a, lang), sections))
 
     # ---- system
     if site.get("system"):

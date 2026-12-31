@@ -32,6 +32,11 @@
 .de .pages div{border:1px solid var(--de-line,#d0d7de);border-radius:8px;padding:8px}
 .de .langs{display:flex;gap:16px;flex-wrap:wrap}
 .de .langs label{display:flex;gap:6px;align-items:center}
+.de .apps{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0 10px}
+.de .apps button{display:flex;flex-direction:column;align-items:flex-start;text-align:left;min-width:150px}
+.de .apps button small{font-size:11px;color:var(--de-muted,#5f6670)}
+.de .apps button.made{border-color:#0b72c4}
+.de .tag{font-size:11px;border-radius:6px;padding:1px 6px;background:#e7f0fb;color:#0b5394;margin-left:4px}
 @media (prefers-color-scheme:dark){.de{--de-card:#1b1f24;--de-line:#2c323a;--de-muted:#9aa3ad}.de .msg.ok{background:#173a22;color:#9fe0b0}.de .msg.bad{background:#3d1714;color:#f5a8a0}}`;
 
   function mount(el, api) {
@@ -64,6 +69,32 @@
       if (!api.takeOver || !/already exists? and Remote Support did not create/.test(e.message)) return false;
       S.msg = {text: e.message, ok: false, takeover: true, many: /dashboards at/.test(e.message)}; draw(); return true;
     };
+
+    // Integrations: each one added becomes a page of its own (WLED has a card made for it).
+    function appsCard() {
+      const sp = S.spec, all = S.data.inventory.integrations || [], defs = S.data.app_defaults || {};
+      const byId = Object.fromEntries(all.map((a) => [a.domain, a]));
+      const added = sp.integrations || [], have = new Set(added.map((a) => a.domain));
+      const chip = (a) => `<button class="${defs[a.domain]?.made_for ? "made" : ""}" data-a="aadd" data-e="${esc(a.domain)}" ${S.busy ? "disabled" : ""}>
+          <span>${esc(a.name)}${defs[a.domain]?.made_for ? '<span class="tag">own card</span>' : ""}</span>
+          <small>${a.devices.length} device${a.devices.length === 1 ? "" : "s"}</small></button>`;
+      const group = (title, list) => list.length ? `<p class="note" style="margin:8px 0 0">${title}</p><div class="apps">${list.map(chip).join("")}</div>` : "";
+      const spare = all.filter((a) => !have.has(a.domain));
+      return `<div class="card"><div class="floorhead"><strong>Integrations</strong>
+          <span class="note">Add one to give it its own page and a button on Home, with a box per device.</span></div>
+        ${added.length ? `<table><thead><tr><th>Page</th><th>English</th><th>Français</th><th></th><th></th></tr></thead><tbody>
+          ${added.map((a, ai) => `<tr><td>${esc(byId[a.domain]?.name || a.domain)}${defs[a.domain]?.made_for ? '<span class="tag">own card</span>' : ""}
+              <div class="eid">${byId[a.domain] ? esc(byId[a.domain].devices.map((d) => d.name).join(", ")) : "not in Home Assistant any more"}</div></td>
+            <td><input data-app="${ai}" data-k="en" value="${esc(a.en || "")}" maxlength="40"></td>
+            <td><input data-app="${ai}" data-k="fr" value="${esc(a.fr || "")}" maxlength="40"></td>
+            <td style="white-space:nowrap"><button class="small" data-a="aup" data-i="${ai}" ${ai ? "" : "disabled"}>↑</button><button class="small" data-a="adown" data-i="${ai}" ${ai < added.length - 1 ? "" : "disabled"}>↓</button></td>
+            <td><button class="small" data-a="adel" data-i="${ai}" title="Remove this page">✕</button></td></tr>`).join("")}
+          </tbody></table>` : ""}
+        ${group("Built into Home Assistant", spare.filter((a) => !a.custom))}
+        ${group("Custom integrations (HACS)", spare.filter((a) => a.custom))}
+        ${all.length ? (spare.length ? "" : `<p class="note">Every integration with devices already has a page.</p>`) : `<p class="note">No integration with devices to show.</p>`}
+        <p class="note">WLED gets brightness, colour, effects, presets, palette and speed. Other integrations show their devices' controls and readings, not their settings.</p></div>`;
+    }
 
     function draw() {
       if (!S.spec) { el.innerHTML = `<div class="de note">Loading…</div>`; return; }
@@ -104,6 +135,7 @@
               <td style="white-space:nowrap"><button class="small" data-a="iup" data-i="${fi}.${ii}" ${ii ? "" : "disabled"}>↑</button><button class="small" data-a="idown" data-i="${fi}.${ii}" ${ii < f.items.length - 1 ? "" : "disabled"}>↓</button></td>
               <td><button class="small" data-a="idel" data-i="${fi}.${ii}" title="Hide from the dashboards">✕</button></td></tr>`).join("")}
           </tbody></table>` : `<p class="note">No devices on this floor.</p>`}</div>`).join("")}
+        ${appsCard()}
         <div class="card"><div class="floorhead"><strong>Add devices</strong>
             <input data-a="search" value="${esc(S.adding)}" placeholder="Search" style="flex:1;min-width:140px">
             <button class="small" data-a="fadd">New floor</button></div>
@@ -129,6 +161,7 @@
       el.querySelectorAll("[data-title]").forEach((i) => i.oninput = () => { sp.title[i.dataset.title] = i.value; changed(); });
       el.querySelectorAll("[data-path]").forEach((i) => i.oninput = () => { sp.url_path[i.dataset.path] = i.value.trim(); changed(); });
       el.querySelectorAll("[data-floor]").forEach((i) => i.oninput = () => { sp.floors[+i.dataset.floor][i.dataset.k] = i.value; changed(); });
+      el.querySelectorAll("[data-app]").forEach((i) => i.oninput = () => { sp.integrations[+i.dataset.app][i.dataset.k] = i.value; changed(); });
       el.querySelectorAll("[data-item]").forEach((i) => {
         const [fi, ii] = i.dataset.item.split(".").map(Number);
         const ev = i.tagName === "SELECT" ? "onchange" : "oninput";
@@ -156,6 +189,14 @@
       if (a === "idown") return swap(sp.floors[fi].items, ii, ii + 1);
       if (a === "idel") { sp.floors[fi].items.splice(ii, 1); changed(); return draw(); }
       if (a === "fdel") { sp.floors.splice(fi, 1); changed(); return draw(); }
+      if (a === "aup") return swap(sp.integrations, fi, fi - 1);
+      if (a === "adown") return swap(sp.integrations, fi, fi + 1);
+      if (a === "adel") { sp.integrations.splice(fi, 1); changed(); return draw(); }
+      if (a === "aadd") {
+        const it = (S.data.inventory.integrations || []).find((x) => x.domain === e), d = S.data.app_defaults?.[e] || {};
+        sp.integrations = [...(sp.integrations || []), {domain: e, en: d.en || it.name, fr: d.fr || it.name}];
+        changed(); return draw();
+      }
       if (a === "fadd") {
         let n = 1; while (sp.floors.some((f) => f.id === `floor-${n}`)) n++;
         sp.floors.push({id: `floor-${n}`, en: `Floor ${n}`, fr: `Étage ${n}`, items: []}); changed(); return draw();

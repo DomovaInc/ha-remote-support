@@ -5,6 +5,8 @@ is kept in /data/dashboards.json. Publishing turns it into Home Assistant dashbo
 one per language, and saves them through Core's websocket.
 
 Rules:
+  * Integrations (WLED and any other, built in or custom) can each have a page: their devices are
+    looked up again at every preview and publish, so new ones show up without editing.
   * Support sees names, types, rooms and floors only: never states or sensor readings, never pictures.
   * Remote Support writes only dashboards it created itself (their url paths are remembered). An
     existing dashboard with the same address that it did not create is never overwritten.
@@ -30,6 +32,12 @@ URL_PATH = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)+$")
 ICON_RE = re.compile(r"^mdi:[a-z0-9-]{1,60}$")
 DOMAINS = {"light", "switch", "fan", "cover", "climate", "lock", "binary_sensor", "sensor", "media_player",
            "camera", "input_number", "script", "person", "device_tracker", "weather"}
+# Integrations the family can add as a page of their own: what their devices can show or do.
+APP_DOMAINS = {"light", "switch", "fan", "cover", "climate", "lock", "media_player", "select", "number", "button",
+               "sensor", "binary_sensor", "camera", "vacuum", "humidifier", "water_heater", "valve", "lawn_mower",
+               "alarm_control_panel", "siren"}
+APP_SKIP = {"hassio", "mobile_app", "backup"}   # add-ons, phones (people's own sensors), backups: not for a family page
+APP_ID = re.compile(r"^[a-z0-9_]{1,50}$")
 
 
 def configure(ws, data_dir, audit, notify, owner):
@@ -97,6 +105,14 @@ async def inventory():
     except web.HTTPException:
         floors = []
     attrs = {s["entity_id"]: s.get("attributes") or {} for s in await ws("get_states")}
+    try:
+        man = {m["domain"]: m for m in await ws("manifest/list")}
+    except web.HTTPException:
+        man = {}
+    try:
+        version = (await ws("get_config")).get("version")
+    except web.HTTPException:
+        version = None
     out = []
     for e in reg:
         eid = e["entity_id"]
@@ -109,9 +125,62 @@ async def inventory():
                     "device_class": a.get("device_class"), "area": area,
                     "floor": (areas.get(area) or {}).get("floor_id"),
                     "kind": guess_kind(domain, a.get("device_class"))})
-    return {"entities": sorted(out, key=lambda x: x["entity_id"]),
+    return {"entities": sorted(out, key=lambda x: x["entity_id"]), "ha_version": version,
+            "integrations": integrations(reg, devs, attrs, man),
             "areas": [{"id": k, "name": v["name"], "floor": v.get("floor_id")} for k, v in areas.items()],
             "floors": [{"id": f["floor_id"], "name": f["name"], "level": f.get("level")} for f in floors]}
+
+
+def integrations(reg, devs, attrs, man):
+    """Each integration with devices worth a page: built in or custom, its devices and their entities (names only).
+    Settings entities (speed, palette, ...) come too: an integration's own card may use them."""
+    apps = {}
+    for e in reg:
+        p, eid = e.get("platform"), e["entity_id"]
+        domain = eid.split(".", 1)[0]
+        m = man.get(p) or {}
+        if (not p or p in APP_SKIP or domain not in APP_DOMAINS or not e.get("device_id") or e.get("disabled_by")
+                or e.get("hidden_by") or e.get("entity_category") not in (None, "config")
+                or m.get("integration_type") in ("system", "hardware")):
+            continue
+        dev = devs.get(e["device_id"]) or {}
+        a = apps.setdefault(p, {"domain": p, "name": m.get("name") or p.replace("_", " ").title(),
+                                "custom": m.get("is_built_in") is False, "devices": {}})
+        d = a["devices"].setdefault(e["device_id"], {"id": e["device_id"], "name": dev.get("name_by_user") or dev.get("name") or eid,
+                                                     "area": dev.get("area_id"), "entities": []})
+        if len(d["entities"]) < 40:
+            d["entities"].append({"entity_id": eid, "domain": domain, "role": e.get("translation_key"),
+                                  "config": e.get("entity_category") == "config",
+                                  "name": (attrs.get(eid) or {}).get("friendly_name") or e.get("name") or e.get("original_name") or eid})
+    out = []
+    for a in apps.values():
+        ds = [d for d in a["devices"].values() if any(not x["config"] for x in d["entities"])]
+        if ds:
+            out.append({**a, "devices": sorted(ds, key=lambda d: d["name"].lower())[:40]})
+    return sorted(out, key=lambda a: a["name"].lower())
+
+
+def expand(spec, inv):
+    """The spec plus, for each integration page, today's devices and their labels: what dashgen draws.
+    Worked out at preview and publish, never saved, so a new WLED strip shows up on the next publish."""
+    apps = {a["domain"]: a for a in inv.get("integrations") or []}
+    out = dict(spec, ha_version=inv.get("ha_version"))
+    pages = []
+    for a in spec.get("integrations") or []:
+        if a["domain"] not in apps:
+            continue
+        devices = []
+        for d in apps[a["domain"]]["devices"]:
+            dn = d["name"]
+            ents = []
+            for x in d["entities"]:
+                own = x["name"][len(dn):].strip(" -_:") if x["name"].lower().startswith(dn.lower()) else x["name"]
+                own = own[:1].upper() + own[1:]
+                ents.append({**x, "en": fit(own, 60) if own else None, "fr": fit(to_french(own), 60) if own else None})
+            devices.append({"en": fit(dn, 60), "fr": fit(to_french(dn), 60), "entities": ents})
+        pages.append({**a, "devices": devices})
+    out["integrations"] = pages
+    return out
 
 
 # A first French label from the English name: the common words of a home. Staff or the owner fix the rest.
@@ -130,9 +199,10 @@ FR = [("main floor", "rez-de-chaussée"), ("ground floor", "rez-de-chaussée"), 
 
 
 def to_french(text):
-    out = " " + text.lower() + " "
+    """Known words translated whatever their case; the rest keeps its own (WLED stays WLED)."""
+    out = " " + text + " "
     for en, fr in FR:
-        out = re.sub(rf"(?<![a-zà-ÿ]){re.escape(en)}(?![a-zà-ÿ])", fr, out)
+        out = re.sub(rf"(?<![a-zA-Zà-ÿÀ-Ÿ]){re.escape(en)}(?![a-zA-Zà-ÿÀ-Ÿ])", fr, out, flags=re.IGNORECASE)
     out = out.strip()
     return out[:1].upper() + out[1:] if out else text
 
@@ -191,6 +261,10 @@ def suggest(inv):
             fid = other["id"]
         by_id[fid]["items"].append({"entity": e["entity_id"], "kind": e["kind"], "en": fit(e["name"], 60), "fr": fit(to_french(e["name"]), 60)})
     spec["floors"] = [f for f in floors if f["items"]]
+    made = [a for a in inv.get("integrations") or [] if a["domain"] in dashgen.APP_DEFAULTS]   # WLED: a page of its own
+    if made:
+        spec["integrations"] = [{"domain": a["domain"], "en": dashgen.APP_DEFAULTS[a["domain"]]["en"],
+                                 "fr": dashgen.APP_DEFAULTS[a["domain"]]["fr"]} for a in made]
     return spec
 
 
@@ -275,14 +349,37 @@ def clean(spec, inv):
             system.append(part)
     if system:
         out["system"] = system
+    apps = {a["domain"]: a for a in inv.get("integrations") or []}
+    pages = []
+    for a in (spec.get("integrations") or [])[:12]:
+        d = a.get("domain") if isinstance(a, dict) else None
+        if not isinstance(d, str) or not APP_ID.match(d) or d not in apps:
+            dropped.append(str(d))
+            continue
+        if any(p["domain"] == d for p in pages):
+            continue
+        if dashgen.app_path(d) in seen:
+            raise fail(400, f"floor id {dashgen.app_path(d)!r} is the address of the {apps[d]['name']} page: rename the floor")
+        page = {"domain": d}
+        for lang in LANGS:
+            if isinstance(a.get(lang), str) and a[lang].strip():
+                page[lang] = fit(a[lang], 40)
+        page.setdefault("en", fit(apps[d]["name"], 40))
+        if a.get("icon"):
+            if not ICON_RE.match(str(a["icon"])):
+                raise fail(400, f"{d}: icons look like mdi:led-strip-variant")
+            page["icon"] = a["icon"]
+        pages.append(page)
+    if pages:
+        out["integrations"] = pages
     return out, dropped
 
 
-def outline(spec):
+def outline(spec, inv):
     """What publishing would make, as page and group titles: the editor's preview."""
-    res = {}
+    res, full = {}, expand(spec, inv)
     for lang in spec["languages"]:
-        cfg = dashgen.build(spec, lang)
+        cfg = dashgen.build(full, lang)
         res[lang] = {"title": cfg["title"], "pages": [
             {"title": v["title"], "groups": [
                 next((c.get("heading") or c.get("title") for c in s["cards"] if c.get("heading") or c.get("title")), "")
@@ -291,9 +388,10 @@ def outline(spec):
 
 
 # --------------------------------------------------------------- publishing
-async def publish(spec, take_over=False):
+async def publish(spec, inv, take_over=False):
     """take_over: the owner said yes to replacing dashboards Remote Support did not make (never support)."""
     ws = CFG["ws"]
+    full = expand(spec, inv)
     st = load()
     existing = {d["url_path"]: d for d in await ws("lovelace/dashboards/list")}
     theirs = [spec["url_path"][lang] for lang in spec["languages"]
@@ -308,7 +406,7 @@ async def publish(spec, take_over=False):
         st["managed"] = sorted(set(st["managed"]) | set(theirs))
         save_store({**load(), "managed": st["managed"]})
     for lang in spec["languages"]:
-        up, cfg = spec["url_path"][lang], dashgen.build(spec, lang)
+        up, cfg = spec["url_path"][lang], dashgen.build(full, lang)
         if up not in existing:
             await ws("lovelace/dashboards/create", url_path=up, title=cfg["title"], icon="mdi:home",
                      show_in_sidebar=True, require_admin=False, mode="storage")
@@ -336,7 +434,8 @@ async def h_get(request):
     inv = await inventory()
     st = load()
     return jresp({"spec": st["spec"], "suggestion": suggest(inv), "inventory": inv, "managed": st["managed"],
-                  "published": st["published"], "kinds": sorted(KINDS), "languages": list(LANGS)})
+                  "published": st["published"], "kinds": sorted(KINDS), "languages": list(LANGS),
+                  "app_defaults": dashgen.APP_DEFAULTS})
 
 
 async def h_save(request):
@@ -349,15 +448,17 @@ async def h_save(request):
 
 
 async def h_preview(request):
-    spec, dropped = clean((await body(request)).get("spec"), await inventory())
-    return jresp({"outline": outline(spec), "dropped": dropped})
+    inv = await inventory()
+    spec, dropped = clean((await body(request)).get("spec"), inv)
+    return jresp({"outline": outline(spec, inv), "dropped": dropped})
 
 
 async def h_publish(request):
     b = await body(request)
-    spec, dropped = clean(b.get("spec") or load()["spec"], await inventory())
+    inv = await inventory()
+    spec, dropped = clean(b.get("spec") or load()["spec"], inv)
     take_over = bool(b.get("take_over")) and not request.get("dash_actor")   # the owner only, never support
-    paths = await publish(spec, take_over)
+    paths = await publish(spec, inv, take_over)
     if take_over:
         CFG["audit"](actor(request), "let Remote Support replace existing dashboards", paths=paths)
     st = load()
