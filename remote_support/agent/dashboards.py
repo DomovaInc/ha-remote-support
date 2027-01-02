@@ -113,6 +113,11 @@ async def inventory():
         version = (await ws("get_config")).get("version")
     except web.HTTPException:
         version = None
+    batteries = {}  # device -> its battery sensor (often a diagnostic entity): shown beside blinds
+    for e in reg:
+        if (e["entity_id"].startswith("sensor.") and e.get("device_id") and not e.get("disabled_by")
+                and (attrs.get(e["entity_id"]) or {}).get("device_class") == "battery"):
+            batteries.setdefault(e["device_id"], e["entity_id"])
     out = []
     for e in reg:
         eid = e["entity_id"]
@@ -125,6 +130,8 @@ async def inventory():
                     "device_class": a.get("device_class"), "area": area,
                     "floor": (areas.get(area) or {}).get("floor_id"),
                     "kind": guess_kind(domain, a.get("device_class"))})
+        if domain == "cover" and batteries.get(e.get("device_id")):
+            out[-1]["battery"] = batteries[e["device_id"]]
     return {"entities": sorted(out, key=lambda x: x["entity_id"]), "ha_version": version,
             "integrations": integrations(reg, devs, attrs, man),
             "areas": [{"id": k, "name": v["name"], "floor": v.get("floor_id")} for k, v in areas.items()],
@@ -161,7 +168,8 @@ def integrations(reg, devs, attrs, man):
 
 
 def expand(spec, inv):
-    """The spec plus, for each integration page, today's devices and their labels: what dashgen draws.
+    """The spec plus, for each integration page, today's devices and their labels, and each blind's battery
+    sensor: what dashgen draws.
     Worked out at preview and publish, never saved, so a new WLED strip shows up on the next publish."""
     apps = {a["domain"]: a for a in inv.get("integrations") or []}
     out = dict(spec, ha_version=inv.get("ha_version"))
@@ -180,6 +188,11 @@ def expand(spec, inv):
             devices.append({"en": fit(dn, 60), "fr": fit(to_french(dn), 60), "entities": ents})
         pages.append({**a, "devices": devices})
     out["integrations"] = pages
+    bat = {e["entity_id"]: e["battery"] for e in inv.get("entities") or [] if e.get("battery")}
+    with_bat = lambda items: [dict(i, battery=bat[i["entity"]]) if i.get("entity") in bat else i for i in items]  # noqa: E731
+    out["floors"] = [dict(f, items=with_bat(f.get("items") or [])) for f in spec.get("floors") or []]
+    if spec.get("house"):
+        out["house"] = with_bat(spec["house"])
     return out
 
 

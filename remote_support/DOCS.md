@@ -82,6 +82,7 @@ in the sidebar:
 - **First page:** what is going on right now in sentences (lights on, front door locked, doors, leaks,
   temperatures, who's home), big buttons by type, a box per floor.
 - **Each type or floor:** big buttons, two per row, that light up when on; *All on* / *All off* per floor.
+  Battery blinds show their battery level beside them.
 - **Integrations:** in the editor's **Integrations** box, click any integration (built in or custom/HACS)
   to give it its own page and a button on the first page, with a box per device. **WLED** has a card
   made for it: brightness, colour and effects (Home Assistant 2026.11 or later), presets, playlist,

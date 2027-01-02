@@ -28,7 +28,7 @@ import json
 
 # Words used on the pages. A site file may add or override them under "strings".
 STRINGS = {
-    "en": {"home": "Home", "lights": "Lights", "climate": "Climate", "blinds": "Blinds", "security": "Security",
+    "en": {"home": "Home", "lights": "Lights", "climate": "Climate", "blinds": "Blinds", "battery": "Battery", "security": "Security",
            "cameras": "Cameras", "media": "TV & music", "appliances": "Appliances", "system": "System",
            "right_now": "Right now", "choose": "What would you like to control?", "floors": "Floors",
            "all_off": "Turn all lights off", "all_on": "Turn all lights on", "turn_off": "Turn off", "turn_on": "Turn on",
@@ -41,7 +41,7 @@ STRINGS = {
            "nobody": "Nobody is home", "home_people": "At home",
            "preset": "Preset", "playlist": "Playlist", "color_palette": "Colour palette", "speed": "Speed",
            "intensity": "Intensity", "nightlight": "Nightlight", "audio_reactive": "Reacts to music", "all_segments": "Whole strip"},
-    "fr": {"home": "Maison", "lights": "Lumières", "climate": "Climat", "blinds": "Stores", "security": "Sécurité",
+    "fr": {"home": "Maison", "lights": "Lumières", "climate": "Climat", "blinds": "Stores", "battery": "Batterie", "security": "Sécurité",
            "cameras": "Caméras", "media": "Télé et musique", "appliances": "Électroménagers", "system": "Système",
            "right_now": "En ce moment", "choose": "Que voulez-vous contrôler?", "floors": "Étages",
            "all_off": "Éteindre toutes les lumières", "all_on": "Allumer toutes les lumières", "turn_off": "Éteindre",
@@ -159,6 +159,18 @@ def right_now(items, people, s, floors, lang):
     return {"type": "markdown", "title": s["right_now"], "content": "\n\n".join(lines)}
 
 
+def tiles(item, lang, wide=False):
+    """A big button for one device, and a blind's battery level beside it."""
+    card = tile(item, lang, wide)
+    if item["kind"] != "blind" or not item.get("battery"):
+        return [card]
+    card["grid_options"] = {"columns": 8, "rows": 2}
+    b = item["battery"]
+    return [card, {"type": "tile", "entity": b, "name": STRINGS[lang]["battery"], "vertical": True,
+                   "grid_options": {"columns": 4, "rows": 2},
+                   "visibility": [{"condition": "state", "entity": b, "state_not": "unavailable"}]}]
+
+
 def tile(item, lang, wide=False):
     """A big button for one device: tap toggles lights and switches, opens details otherwise."""
     e, kind = item["entity"], item["kind"]
@@ -189,7 +201,7 @@ def group_section(title, icon, items, lang, path=None, buttons=()):
         elif i["kind"] == "climate":
             cards.append({"type": "thermostat", "entity": i["entity"], "name": label(i, lang), "grid_options": {"columns": 12}})
         else:
-            cards.append(tile(i, lang, wide=wide))
+            cards += tiles(i, lang, wide=wide)
     cards += list(buttons)
     return {"type": "grid", "background": True, "cards": cards}
 
